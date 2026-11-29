@@ -39,11 +39,11 @@ keyboard-types = { workspace = true }
 
 # Other dependencies
 tracing = { workspace = true, optional = true }
-rustc-hash = { workspace = true }
 futures-util = { workspace = true }
 
 [dev-dependencies]
-dioxus = { workspace = true }
+blitz-html = { workspace = true }
+dioxus = { path = "../dioxus" }
 
 [package.metadata.docs.rs]
 all-features = true

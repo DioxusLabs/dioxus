@@ -228,8 +228,8 @@ impl BuildRequest {
             )
             .expect("failed to resolve patch symbols");
 
-            // Currently we're dropping stub.o in the exe dir, but should probably just move to a tempfile?
-            let patch_file = self.main_exe().with_file_name("stub.o");
+            // Keep stub.o in the per-run session cache so concurrent sessions can't clobber it.
+            let patch_file = self.session_cache_dir().join("stub.o");
             std::fs::write(&patch_file, stub_bytes)?;
             object_files.push(patch_file);
 
@@ -277,9 +277,11 @@ impl BuildRequest {
         // Add more search paths for the linker
         let mut command_envs = args.envs.clone();
 
-        // On linux, we need to set a more complete PATH for the linker to find its libraries
-        if cfg!(target_os = "linux") {
-            command_envs.push(("PATH".to_string(), std::env::var("PATH").unwrap()));
+        // On unix targets like Linux and FreeBSD, we need to set a more complete PATH for the linker to find its libraries
+        if cfg!(all(unix, not(target_os = "macos"))) {
+            if let Ok(path) = std::env::var("PATH") {
+                command_envs.push(("PATH".to_string(), path));
+            }
         }
 
         // Run the linker directly!
@@ -905,7 +907,7 @@ impl BuildRequest {
         // Check if we already have a cached object file
         let out_ar_path = exe.with_file_name(format!("libdeps-{hash_id}.a",));
         let out_rlibs_list = exe.with_file_name(format!("rlibs-{hash_id}.txt"));
-        let mut archive_has_contents = out_ar_path.exists();
+        let mut archive_has_contents = cached_archive_has_contents(&out_ar_path);
 
         // Use the rlibs list if it exists
         let mut compiler_rlibs = std::fs::read_to_string(&out_rlibs_list)
@@ -927,12 +929,11 @@ impl BuildRequest {
             let mut bytes = vec![];
             let mut out_ar = ar::Builder::new(&mut bytes);
             for rlib in &rlibs {
-                // Skip compiler rlibs since they're missing bitcode
+                // Skip compiler rlibs (std, core, ...) since they're missing bitcode. Anything
+                // cargo built for this workspace lives in its build dir, wherever that is.
                 //
                 // https://github.com/rust-lang/rust/issues/94232#issuecomment-1048342201
-                //
-                // if the rlib is not in the target directory, we skip it.
-                if !rlib.starts_with(self.workspace_dir()) {
+                if !is_cargo_built_rlib(rlib, &self.workspace.build_dir) {
                     compiler_rlibs.push(rlib.clone());
                     tracing::trace!("Skipping rlib: {:?}", rlib);
                     continue;
@@ -1134,9 +1135,11 @@ impl BuildRequest {
         // Add more search paths for the linker
         let mut command_envs = rustc_args.envs.clone();
 
-        // On linux, we need to set a more complete PATH for the linker to find its libraries
-        if cfg!(target_os = "linux") {
-            command_envs.push(("PATH".to_string(), std::env::var("PATH").unwrap()));
+        // On unix targets like Linux and FreeBSD, we need to set a more complete PATH for the linker to find its libraries
+        if cfg!(all(unix, not(target_os = "macos"))) {
+            if let Ok(path) = std::env::var("PATH") {
+                command_envs.push(("PATH".to_string(), path));
+            }
         }
 
         // Run the linker directly!
@@ -1263,29 +1266,7 @@ impl BuildRequest {
             }
         }
 
-        match self.triple.environment {
-            target_lexicon::Environment::Gnu
-            | target_lexicon::Environment::Gnuabi64
-            | target_lexicon::Environment::Gnueabi
-            | target_lexicon::Environment::Gnueabihf
-            | target_lexicon::Environment::GnuLlvm => LinkerFlavor::Gnu,
-            target_lexicon::Environment::Musl => LinkerFlavor::Gnu,
-            target_lexicon::Environment::Android => LinkerFlavor::Gnu,
-            target_lexicon::Environment::Msvc => LinkerFlavor::Msvc,
-            target_lexicon::Environment::Macabi => LinkerFlavor::Darwin,
-            _ => match self.triple.operating_system {
-                OperatingSystem::Darwin(_) => LinkerFlavor::Darwin,
-                OperatingSystem::IOS(_) => LinkerFlavor::Darwin,
-                OperatingSystem::MacOSX(_) => LinkerFlavor::Darwin,
-                OperatingSystem::Linux => LinkerFlavor::Gnu,
-                OperatingSystem::Windows => LinkerFlavor::Msvc,
-                _ => match self.triple.architecture {
-                    target_lexicon::Architecture::Wasm32 => LinkerFlavor::WasmLld,
-                    target_lexicon::Architecture::Wasm64 => LinkerFlavor::WasmLld,
-                    _ => LinkerFlavor::Unsupported,
-                },
-            },
-        }
+        linker_flavor_for_triple(&self.triple)
     }
 
     /// Select the linker to use for this platform.
@@ -1419,6 +1400,7 @@ impl BuildRequest {
         #[derive(Debug, Serialize)]
         struct RustcWrapperScope {
             version: u8,
+            workspace_root: String,
             capture_mode: &'static str,
             bundle: String,
             triple: String,
@@ -1436,6 +1418,9 @@ impl BuildRequest {
 
         let scope = RustcWrapperScope {
             version: 1,
+            // Captured args hold absolute paths, so they can't be shared between workspaces
+            // (or git worktrees) that use the same target dir.
+            workspace_root: self.workspace_dir().to_string_lossy().into_owned(),
             capture_mode: self.rustc_wrapper_capture_mode(build_mode),
             bundle: self.bundle.to_string(),
             triple: self.triple.to_string(),
@@ -1464,6 +1449,34 @@ impl BuildRequest {
             &scope_hash[..16]
         ))
     }
+}
+
+/// The per-workspace folder name used for dx's files when `target_dir` is outside of
+/// `workspace_root`: `<workspace folder name>-<hash of the workspace path>`.
+pub(crate) fn shared_target_scope(target_dir: &Path, workspace_root: &Path) -> Option<String> {
+    // The target dir may not exist yet, so canonicalize its nearest existing ancestor.
+    let resolve = |path: &Path| {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        for ancestor in path.ancestors() {
+            if let Ok(resolved) = dunce::canonicalize(ancestor) {
+                return resolved.join(path.strip_prefix(ancestor).unwrap_or(Path::new("")));
+            }
+        }
+        path
+    };
+    let workspace_root = resolve(workspace_root);
+    if resolve(target_dir).starts_with(&workspace_root) {
+        return None;
+    }
+
+    let mut hasher = Sha256::new();
+    hasher.update(workspace_root.to_string_lossy().as_bytes());
+    let hash = format!("{:x}", hasher.finalize());
+    let name = workspace_root
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Some(format!("{name}-{}", &hash[..8]))
 }
 
 /// Reconstruct the dep-info `.d` path that rustc will write for an invocation, by parsing the
@@ -1514,4 +1527,128 @@ fn dep_info_path_for_rustc_args(args: &[String]) -> Option<PathBuf> {
     let out_dir = out_dir?;
     let crate_name = crate_name?;
     Some(PathBuf::from(out_dir).join(format!("{crate_name}{extra}.d")))
+}
+
+fn linker_flavor_for_triple(triple: &target_lexicon::Triple) -> LinkerFlavor {
+    match triple.environment {
+        target_lexicon::Environment::Gnu
+        | target_lexicon::Environment::Gnuabi64
+        | target_lexicon::Environment::Gnueabi
+        | target_lexicon::Environment::Gnueabihf
+        | target_lexicon::Environment::GnuLlvm => LinkerFlavor::Gnu,
+        target_lexicon::Environment::Musl => LinkerFlavor::Gnu,
+        target_lexicon::Environment::Android => LinkerFlavor::Gnu,
+        target_lexicon::Environment::Msvc => LinkerFlavor::Msvc,
+        target_lexicon::Environment::Macabi => LinkerFlavor::Darwin,
+        _ => match triple.operating_system {
+            OperatingSystem::Darwin(_) => LinkerFlavor::Darwin,
+            OperatingSystem::IOS(_) => LinkerFlavor::Darwin,
+            OperatingSystem::MacOSX(_) => LinkerFlavor::Darwin,
+            OperatingSystem::Linux
+            | OperatingSystem::Freebsd
+            | OperatingSystem::Netbsd
+            | OperatingSystem::Openbsd
+            | OperatingSystem::Dragonfly => LinkerFlavor::Gnu,
+            OperatingSystem::Windows => LinkerFlavor::Msvc,
+            _ => match triple.architecture {
+                target_lexicon::Architecture::Wasm32 => LinkerFlavor::WasmLld,
+                target_lexicon::Architecture::Wasm64 => LinkerFlavor::WasmLld,
+                _ => LinkerFlavor::Unsupported,
+            },
+        },
+    }
+}
+
+/// Whether an rlib was built by cargo for this workspace (and so carries bitcode), as opposed to
+/// a toolchain rlib from the sysroot. Cargo puts everything it builds under its build dir, which
+/// can be outside the workspace (`CARGO_TARGET_DIR`, `build.build-dir`).
+fn is_cargo_built_rlib(rlib: &Path, build_dir: &Path) -> bool {
+    if rlib.starts_with(build_dir) {
+        return true;
+    }
+    match (dunce::canonicalize(rlib), dunce::canonicalize(build_dir)) {
+        (Ok(rlib), Ok(build_dir)) => rlib.starts_with(build_dir),
+        _ => false,
+    }
+}
+
+/// A cached fat archive is only usable if it has entries: linkers reject an empty file passed to
+/// `-force_load` / `--whole-archive` ("file is empty").
+fn cached_archive_has_contents(path: &Path) -> bool {
+    path.metadata().is_ok_and(|m| m.len() > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::str::FromStr;
+
+    #[test]
+    fn shared_target_scope_only_applies_outside_the_workspace() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (main, worktree) = (tmp.path().join("app"), tmp.path().join("wt").join("app"));
+        let shared = tmp.path().join("shared-target");
+        for dir in [&main, &worktree, &shared] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+
+        // The default layout is left alone, whether or not the target dir exists yet.
+        assert_eq!(shared_target_scope(&main.join("target"), &main), None);
+        std::fs::create_dir_all(main.join("target")).unwrap();
+        assert_eq!(shared_target_scope(&main.join("target"), &main), None);
+
+        // Two checkouts with the same folder name get distinct, stable scopes.
+        let a = shared_target_scope(&shared, &main).unwrap();
+        let b = shared_target_scope(&shared, &worktree).unwrap();
+        assert!(a.starts_with("app-") && b.starts_with("app-"));
+        assert_ne!(a, b);
+        assert_eq!(shared_target_scope(&shared, &main).unwrap(), a);
+    }
+
+    #[test]
+    fn bsd_triples_use_gnu_linker_flavor() {
+        for triple in [
+            "x86_64-unknown-freebsd",
+            "aarch64-unknown-freebsd",
+            "x86_64-unknown-netbsd",
+            "x86_64-unknown-openbsd",
+            "x86_64-unknown-dragonfly",
+        ] {
+            let parsed = target_lexicon::Triple::from_str(triple).unwrap();
+            assert_eq!(
+                linker_flavor_for_triple(&parsed),
+                LinkerFlavor::Gnu,
+                "expected Gnu linker flavor for {triple}"
+            );
+        }
+    }
+
+    #[test]
+    fn rlibs_in_external_build_dir_are_archived() {
+        let tmp = tempfile::tempdir().unwrap();
+        let build_dir = tmp.path().join("outside-workspace/target");
+        let sysroot = tmp.path().join("toolchain");
+        let dep = build_dir.join("aarch64-apple-darwin/debug/deps/libserde-1234.rlib");
+        let std = sysroot.join("lib/rustlib/aarch64-apple-darwin/lib/libstd-5678.rlib");
+        for rlib in [&dep, &std] {
+            std::fs::create_dir_all(rlib.parent().unwrap()).unwrap();
+            std::fs::write(rlib, b"").unwrap();
+        }
+
+        assert!(is_cargo_built_rlib(&dep, &build_dir));
+        assert!(!is_cargo_built_rlib(&std, &build_dir));
+    }
+
+    #[test]
+    fn empty_cached_archive_is_regenerated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("libdeps-1234.a");
+        assert!(!cached_archive_has_contents(&archive));
+
+        std::fs::write(&archive, b"").unwrap();
+        assert!(!cached_archive_has_contents(&archive));
+
+        std::fs::write(&archive, b"!<arch>\n").unwrap();
+        assert!(cached_archive_has_contents(&archive));
+    }
 }
