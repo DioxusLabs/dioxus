@@ -43,6 +43,7 @@ fn present_boolean_attributes() {
         <div hidden="until-found"></div>
         <div HIDDEN="Until-Found"></div>
         <my-widget default="monthly"></my-widget>
+        <my-widget hidden></my-widget>
     </div>
     "#
     .trim();
@@ -74,6 +75,7 @@ fn present_boolean_attributes() {
         div { hidden: "until-found" }
         div { "HIDDEN": "Until-Found" }
         my-widget { default: "monthly" }
+        my-widget { hidden: true }
     }"#;
     pretty_assertions::assert_eq!(&out, &expected);
 }

@@ -13,6 +13,8 @@ use htmlentity::entity::ICodedDataTrait;
 use proc_macro2::{Ident, Span};
 use syn::{LitBool, LitStr, punctuated::Punctuated};
 
+const GLOBAL_BOOL_ATTRS: &[&str] = &["autofocus", "hidden", "inert", "itemscope"];
+
 /// Convert an HTML DOM tree into an RSX CallBody
 pub fn rsx_from_html(dom: &Dom) -> CallBody {
     let nodes = dom
@@ -58,17 +60,7 @@ pub fn rsx_node_from_html(node: &Node) -> Option<BodyNode> {
                 .attributes
                 .iter()
                 .map(|(name, value)| {
-                    let boolean_name = if is_custom_element {
-                        None
-                    } else {
-                        BOOL_ATTRS.iter().copied().find(|&attr| {
-                            attr.eq_ignore_ascii_case(name)
-                                && !(attr == "hidden"
-                                    && value.as_deref().is_some_and(|value| {
-                                        value.eq_ignore_ascii_case("until-found")
-                                    }))
-                        })
-                    };
+                    let boolean_name = boolean_attr_name(name, value.as_deref(), is_custom_element);
                     // xlink attributes are deprecated and technically we can't handle them.
                     // todo(jon): apply the namespaces to the attributes
                     let (_namespace, name) = name.split_once(':').unwrap_or(("", name));
@@ -131,6 +123,24 @@ pub fn rsx_node_from_html(node: &Node) -> Option<BodyNode> {
         // We ignore comments
         Node::Comment(_) => None,
     }
+}
+
+fn boolean_attr_name(
+    name: &str,
+    value: Option<&str>,
+    is_custom_element: bool,
+) -> Option<&'static str> {
+    let name = BOOL_ATTRS
+        .iter()
+        .copied()
+        .find(|attr| attr.eq_ignore_ascii_case(name))?;
+    if is_custom_element && !GLOBAL_BOOL_ATTRS.contains(&name) {
+        return None;
+    }
+    if name == "hidden" && value.is_some_and(|value| value.eq_ignore_ascii_case("until-found")) {
+        return None;
+    }
+    Some(name)
 }
 
 /// Pull out all the svgs from the body and replace them with components of the same name
