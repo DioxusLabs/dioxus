@@ -3,7 +3,7 @@
 #![doc(html_favicon_url = "https://avatars.githubusercontent.com/u/79236386")]
 
 use convert_case::{Case, Casing};
-use dioxus_html::{map_html_attribute_to_rsx, map_html_element_to_rsx};
+use dioxus_html::{BOOL_ATTRS, map_html_attribute_to_rsx, map_html_element_to_rsx};
 use dioxus_rsx::{
     Attribute, AttributeName, AttributeValue, BodyNode, CallBody, Component, Element, ElementName,
     HotLiteral, TemplateBody, TextNode,
@@ -11,7 +11,7 @@ use dioxus_rsx::{
 pub use html_parser::{Dom, Node};
 use htmlentity::entity::ICodedDataTrait;
 use proc_macro2::{Ident, Span};
-use syn::{LitStr, punctuated::Punctuated};
+use syn::{LitBool, LitStr, punctuated::Punctuated};
 
 /// Convert an HTML DOM tree into an RSX CallBody
 pub fn rsx_from_html(dom: &Dom) -> CallBody {
@@ -57,11 +57,20 @@ pub fn rsx_node_from_html(node: &Node) -> Option<BodyNode> {
                 .attributes
                 .iter()
                 .map(|(name, value)| {
+                    let boolean_name = BOOL_ATTRS
+                        .iter()
+                        .copied()
+                        .find(|attr| attr.eq_ignore_ascii_case(name));
                     // xlink attributes are deprecated and technically we can't handle them.
                     // todo(jon): apply the namespaces to the attributes
                     let (_namespace, name) = name.split_once(':').unwrap_or(("", name));
+                    let name = boolean_name.unwrap_or(name);
 
-                    let value = HotLiteral::from_raw_text(value.as_deref().unwrap_or("false"));
+                    let value = if boolean_name.is_some() {
+                        HotLiteral::Bool(LitBool::new(true, Span::call_site()))
+                    } else {
+                        HotLiteral::from_raw_text(value.as_deref().unwrap_or("false"))
+                    };
                     let attr = if let Some(name) = map_html_attribute_to_rsx(name) {
                         let name = if let Some(name) = name.strip_prefix("r#") {
                             Ident::new_raw(name, Span::call_site())

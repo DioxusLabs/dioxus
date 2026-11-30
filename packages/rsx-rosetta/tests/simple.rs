@@ -25,7 +25,45 @@ fn simple_elements() {
         div { id: "asd", "hello world!" }
         div { id: "asd", "hello world!" }
         div { r#for: "asd", "hello world!" }
-        div { r#async: "asd", "hello world!" }
+        div { r#async: true, "hello world!" }
+    }"#;
+    pretty_assertions::assert_eq!(&out, &expected);
+}
+
+#[test]
+fn present_boolean_attributes() {
+    let html = r#"
+    <div>
+        <input type="checkbox" checked disabled required>
+        <input disabled="" readonly="readonly" aria-hidden="true" value="">
+        <input disabled="disabled" aria-checked="false" draggable="false">
+        <input DISABLED="false">
+    </div>
+    "#
+    .trim();
+
+    let dom = Dom::parse(html).unwrap();
+
+    let body = dioxus_rsx_rosetta::rsx_from_html(&dom);
+
+    let out = dioxus_autofmt::write_block_out(&body).unwrap();
+
+    let expected = r#"
+    div {
+        input {
+            checked: true,
+            disabled: true,
+            r#type: "checkbox",
+            required: true,
+        }
+        input {
+            aria_hidden: "true",
+            disabled: true,
+            readonly: true,
+            value: "",
+        }
+        input { aria_checked: "false", disabled: true, draggable: "false" }
+        input { disabled: true }
     }"#;
     pretty_assertions::assert_eq!(&out, &expected);
 }
