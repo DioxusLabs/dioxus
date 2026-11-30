@@ -95,11 +95,12 @@ fn refactor_file(
     } else {
         fs::read_to_string(&file)
     };
-    let mut s = file_content.context("failed to open file")?;
-
-    if format_rust_code {
-        s = format_rust(&s)?;
-    }
+    let original = file_content.context("failed to open file")?;
+    let s = if format_rust_code {
+        Cow::Owned(format_rust(&original)?)
+    } else {
+        Cow::Borrowed(original.as_str())
+    };
 
     let parsed = syn::parse_file(&s).context("failed to parse file")?;
     let edits =
@@ -109,6 +110,8 @@ fn refactor_file(
 
     if file == "-" {
         print!("{out}");
+    } else if out == original {
+        return Ok(());
     } else if let Err(e) = fs::write(&file, out) {
         tracing::error!("failed to write formatted content to file: {e}",);
     } else {
