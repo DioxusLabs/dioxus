@@ -34,7 +34,7 @@ use crate::{BundleFormat, CliSettings, Workspace};
 use crate::{Cli, Commands, Verbosity, dx_build_info::GIT_COMMIT_HASH_SHORT, serve::ServeUpdate};
 use anyhow::{Context, Error, Result, bail};
 use cargo_metadata::diagnostic::{Diagnostic, DiagnosticLevel};
-use clap::{CommandFactory, Parser, error::ErrorKind};
+use clap::Parser;
 use dioxus_cli_telemetry::TelemetryEventData;
 use dx_wire_format::StructuredOutput;
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -134,15 +134,6 @@ impl TraceController {
         run_app: impl FnOnce(Commands, Self) -> Pin<Box<dyn Future<Output = Result<StructuredOutput>>>>,
     ) -> StructuredOutput {
         let args = Cli::parse();
-        let is_fmt_check = matches!(&args.action, Commands::Autoformat(options) if options.check);
-        if is_fmt_check && args.verbosity.log_to_file.is_some() {
-            Cli::command()
-                .error(
-                    ErrorKind::ArgumentConflict,
-                    "the argument '--check' cannot be used with '--log-to-file'",
-                )
-                .exit();
-        }
         let tui_active = Arc::new(AtomicBool::new(false));
         let is_serve_cmd = matches!(args.action, Commands::Serve(_));
 
@@ -267,11 +258,7 @@ impl TraceController {
             .unwrap();
 
         // Create a new session ID for this invocation of the CLI
-        let reporter = if is_fmt_check {
-            None
-        } else {
-            Self::enroll_reporter().ok()
-        };
+        let reporter = Self::enroll_reporter().ok();
 
         // Create a new telemetry uploader
         let http_client = crate::http_client::builder()

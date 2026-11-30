@@ -34,9 +34,7 @@ fn fixture(source: &str) -> tempfile::TempDir {
 fn check(dir: &Path, args: &[&str], input: Option<&str>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_dx"))
         .current_dir(dir)
-        .env("DX_HOME", dir.join(".dx"))
-        .env("DX_TELEMETRY_ENABLED", "true")
-        .env_remove("TELEMETRY")
+        .env("DX_TELEMETRY_ENABLED", "false")
         .args(["fmt", "--check"])
         .args(args)
         .stdin(Stdio::piped())
@@ -131,29 +129,4 @@ fn package_check_does_not_create_lockfile() {
     let output = check(dir.path(), &["--package", "fmt-check-fixture"], None);
     assert_exit(&output, 0);
     assert!(!dir.path().join("Cargo.lock").exists());
-}
-
-#[test]
-fn check_does_not_write_cli_state() {
-    let dir = fixture(FORMATTED);
-    let output = check(dir.path(), &[], None);
-    assert_exit(&output, 0);
-    assert!(!dir.path().join(".dx").exists());
-}
-
-#[test]
-fn check_rejects_log_file() {
-    let dir = fixture(FORMATTED);
-    let output = check(dir.path(), &["--log-to-file", "dx.log"], None);
-    assert_exit(&output, 2);
-    assert!(!dir.path().join("dx.log").exists());
-
-    let output = Command::new(env!("CARGO_BIN_EXE_dx"))
-        .current_dir(dir.path())
-        .env("DX_HOME", dir.path().join(".dx"))
-        .args(["--log-to-file", "dx.log", "fmt", "--check"])
-        .output()
-        .unwrap();
-    assert_exit(&output, 2);
-    assert!(!dir.path().join("dx.log").exists());
 }
