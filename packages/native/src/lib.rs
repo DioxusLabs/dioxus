@@ -10,6 +10,7 @@
 //!  - `tracing`: Enables tracing support.
 
 mod assets;
+mod color_scheme;
 mod config;
 mod contexts;
 mod dioxus_application;
@@ -63,6 +64,7 @@ pub use {
 
 use blitz_dom::StyleThreading;
 pub use blitz_dom::{FontContext, Widget, build_single_font_ctx};
+pub use color_scheme::{ColorScheme, set_color_scheme, use_color_scheme};
 pub use config::Config;
 pub use event_handlers::WinitEventHandlerId;
 pub use hooks::{use_back_button, use_window_event};
