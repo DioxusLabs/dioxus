@@ -41,11 +41,12 @@ pub fn rsx_node_from_html(node: &Node) -> Option<BodyNode> {
         ))),
 
         Node::Element(el) => {
+            let is_custom_element = el.name.contains('-');
             let el_name = if let Some(name) = map_html_element_to_rsx(&el.name) {
                 ElementName::Ident(Ident::new(name, Span::call_site()))
             } else {
                 // if we don't recognize it and it has a dash, we assume it's a web component
-                if el.name.contains('-') {
+                if is_custom_element {
                     ElementName::Custom(LitStr::new(&el.name, Span::call_site()))
                 } else {
                     // otherwise, it might be an element that isn't supported yet
@@ -57,12 +58,17 @@ pub fn rsx_node_from_html(node: &Node) -> Option<BodyNode> {
                 .attributes
                 .iter()
                 .map(|(name, value)| {
-                    let boolean_name = BOOL_ATTRS.iter().copied().find(|attr| {
-                        attr.eq_ignore_ascii_case(name)
-                            && value.as_deref().is_none_or(|value| {
-                                value.is_empty() || value.eq_ignore_ascii_case(attr)
-                            })
-                    });
+                    let boolean_name = if is_custom_element {
+                        None
+                    } else {
+                        BOOL_ATTRS.iter().copied().find(|&attr| {
+                            attr.eq_ignore_ascii_case(name)
+                                && !(attr == "hidden"
+                                    && value.as_deref().is_some_and(|value| {
+                                        value.eq_ignore_ascii_case("until-found")
+                                    }))
+                        })
+                    };
                     // xlink attributes are deprecated and technically we can't handle them.
                     // todo(jon): apply the namespaces to the attributes
                     let (_namespace, name) = name.split_once(':').unwrap_or(("", name));
