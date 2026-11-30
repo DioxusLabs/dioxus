@@ -57,10 +57,12 @@ pub fn rsx_node_from_html(node: &Node) -> Option<BodyNode> {
                 .attributes
                 .iter()
                 .map(|(name, value)| {
-                    let boolean_name = BOOL_ATTRS
-                        .iter()
-                        .copied()
-                        .find(|attr| attr.eq_ignore_ascii_case(name));
+                    let boolean_name = BOOL_ATTRS.iter().copied().find(|attr| {
+                        attr.eq_ignore_ascii_case(name)
+                            && value.as_deref().is_none_or(|value| {
+                                value.is_empty() || value.eq_ignore_ascii_case(attr)
+                            })
+                    });
                     // xlink attributes are deprecated and technically we can't handle them.
                     // todo(jon): apply the namespaces to the attributes
                     let (_namespace, name) = name.split_once(':').unwrap_or(("", name));

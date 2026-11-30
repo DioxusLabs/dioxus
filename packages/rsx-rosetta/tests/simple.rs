@@ -25,7 +25,7 @@ fn simple_elements() {
         div { id: "asd", "hello world!" }
         div { id: "asd", "hello world!" }
         div { r#for: "asd", "hello world!" }
-        div { r#async: true, "hello world!" }
+        div { r#async: "asd", "hello world!" }
     }"#;
     pretty_assertions::assert_eq!(&out, &expected);
 }
@@ -37,7 +37,10 @@ fn present_boolean_attributes() {
         <input type="checkbox" checked disabled required>
         <input disabled="" readonly="readonly" aria-hidden="true" value="">
         <input disabled="disabled" aria-checked="false" draggable="false">
+        <input DISABLED="Disabled">
         <input DISABLED="false">
+        <div hidden="until-found"></div>
+        <my-widget default="monthly"></my-widget>
     </div>
     "#
     .trim();
@@ -64,6 +67,9 @@ fn present_boolean_attributes() {
         }
         input { aria_checked: "false", disabled: true, draggable: "false" }
         input { disabled: true }
+        input { "DISABLED": "false" }
+        div { hidden: "until-found" }
+        my-widget { default: "monthly" }
     }"#;
     pretty_assertions::assert_eq!(&out, &expected);
 }
