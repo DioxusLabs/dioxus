@@ -124,6 +124,23 @@ fn raw_check() {
 }
 
 #[test]
+fn raw_check_accepts_formatter_stdout() {
+    let dir = fixture(FORMATTED);
+    let formatted = Command::new(env!("CARGO_BIN_EXE_dx"))
+        .current_dir(dir.path())
+        .env("DX_TELEMETRY_ENABLED", "false")
+        .args(["fmt", "--raw", "div    {}"])
+        .output()
+        .unwrap();
+    assert_exit(&formatted, 0);
+    let formatted = String::from_utf8(formatted.stdout).unwrap();
+
+    let output = check(dir.path(), &["--raw", &formatted], None);
+    assert_exit(&output, 0);
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn package_check_does_not_create_lockfile() {
     let dir = fixture(FORMATTED);
     let output = check(dir.path(), &["--package", "fmt-check-fixture"], None);

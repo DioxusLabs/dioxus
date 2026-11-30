@@ -57,7 +57,7 @@ impl Autoformat {
             let formatted =
                 dioxus_autofmt::fmt_block(&raw, 0, indent).context("error formatting codeblock")?;
             if check {
-                if formatted != raw {
+                if formatted.trim() != raw.trim() {
                     bail!("raw input needs formatting");
                 }
             } else {
