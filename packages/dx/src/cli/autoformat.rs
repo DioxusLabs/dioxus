@@ -15,8 +15,8 @@ pub(crate) struct Autoformat {
     #[clap(long)]
     pub(crate) all_code: bool,
 
-    /// Run in 'check' mode. Exits with 0 if input is formatted correctly. Exits
-    /// with 1 and prints a diff if formatting is required.
+    /// Check formatting without writing files. Exits with 0 if input is already
+    /// formatted, or with 1 if it needs formatting or cannot be formatted.
     #[clap(short, long)]
     pub(crate) check: bool,
 
@@ -50,28 +50,53 @@ impl Autoformat {
 
         if let Some(file) = file {
             // Format a single file
-            refactor_file(file, split_line_attributes, format_rust_code)?;
+            refactor_file(file, check, split_line_attributes, format_rust_code)?;
         } else if let Some(raw) = raw {
             // Format raw text.
             let indent = indentation_for(".", self.split_line_attributes)?;
             let formatted =
                 dioxus_autofmt::fmt_block(&raw, 0, indent).context("error formatting codeblock")?;
-            println!("{}", formatted);
+            if check {
+                if formatted != raw {
+                    bail!("raw input needs formatting");
+                }
+            } else {
+                println!("{formatted}");
+            }
         } else {
             // Default to formatting the project.
-            let crate_dir = if let Some(package) = self.package {
-                let workspace = Workspace::current().await?;
-                let dx_crate = workspace
-                    .find_main_package(Some(package))
-                    .context("Failed to find package")?;
-                workspace.krates[dx_crate]
-                    .manifest_path
-                    .parent()
-                    .unwrap()
-                    .to_path_buf()
-                    .into()
-            } else {
-                Cow::Borrowed(Path::new("."))
+            let crate_dir = match self.package {
+                Some(package) if check => {
+                    let metadata = cargo_metadata::MetadataCommand::new().no_deps().exec()?;
+                    let member = metadata
+                        .workspace_packages()
+                        .into_iter()
+                        .find(|member| member.name == package)
+                        .with_context(|| {
+                            format!("Could not find package {package} in the workspace")
+                        })?;
+                    Cow::Owned(
+                        member
+                            .manifest_path
+                            .parent()
+                            .unwrap()
+                            .as_std_path()
+                            .to_path_buf(),
+                    )
+                }
+                Some(package) => {
+                    let workspace = Workspace::current().await?;
+                    let dx_crate = workspace
+                        .find_main_package(Some(package))
+                        .context("Failed to find package")?;
+                    workspace.krates[dx_crate]
+                        .manifest_path
+                        .parent()
+                        .unwrap()
+                        .to_path_buf()
+                        .into()
+                }
+                None => Cow::Borrowed(Path::new(".")),
             };
 
             autoformat_project(check, split_line_attributes, format_rust_code, crate_dir)
@@ -84,6 +109,7 @@ impl Autoformat {
 
 fn refactor_file(
     file: String,
+    check: bool,
     split_line_attributes: bool,
     format_rust_code: bool,
 ) -> Result<(), Error> {
@@ -95,19 +121,16 @@ fn refactor_file(
     } else {
         fs::read_to_string(&file)
     };
-    let mut s = file_content.context("failed to open file")?;
+    let contents = file_content.context("failed to open file")?;
+    let formatted = format_source(&contents, indent, format_rust_code)?;
+    let out = formatted.as_deref().unwrap_or(&contents);
 
-    if format_rust_code {
-        s = format_rust(&s)?;
-    }
-
-    let parsed = syn::parse_file(&s).context("failed to parse file")?;
-    let edits =
-        dioxus_autofmt::try_fmt_file(&s, &parsed, indent).context("failed to format file")?;
-
-    let out = dioxus_autofmt::apply_formats(&s, edits);
-
-    if file == "-" {
+    if check {
+        if out != contents {
+            let input = if file == "-" { "stdin" } else { &file };
+            bail!("{input} needs formatting");
+        }
+    } else if file == "-" {
         print!("{out}");
     } else if let Err(e) = fs::write(&file, out) {
         tracing::error!("failed to write formatted content to file: {e}",);
@@ -118,36 +141,43 @@ fn refactor_file(
     Ok(())
 }
 
-fn format_file(
-    path: impl AsRef<Path>,
+fn format_source(
+    original: &str,
     indent: IndentOptions,
     format_rust_code: bool,
-) -> Result<usize> {
-    let mut contents = fs::read_to_string(&path)?;
-    let mut if_write = false;
-    if format_rust_code {
-        let formatted = format_rust(&contents).context("Syntax Error")?;
-        if contents != formatted {
-            if_write = true;
-            contents = formatted;
-        }
+) -> Result<Option<String>> {
+    let formatted_rust = format_rust_code
+        .then(|| format_rust(original))
+        .transpose()?;
+    let contents = formatted_rust.as_deref().unwrap_or(original);
+    let parsed = syn::parse_file(contents).context("Failed to parse file")?;
+    let edits =
+        dioxus_autofmt::try_fmt_file(contents, &parsed, indent).context("Failed to format file")?;
+
+    if edits.is_empty() {
+        Ok(formatted_rust.filter(|formatted| formatted != original))
+    } else {
+        Ok(Some(dioxus_autofmt::apply_formats(contents, edits)))
     }
+}
 
-    let parsed = syn::parse_file(&contents).context("Failed to parse file")?;
-    let edits = dioxus_autofmt::try_fmt_file(&contents, &parsed, indent)
-        .context("Failed to format file")?;
-    let len = edits.len();
+fn format_file(
+    path: &Path,
+    indent: IndentOptions,
+    format_rust_code: bool,
+    check: bool,
+) -> Result<bool> {
+    let contents = fs::read_to_string(path)?;
+    let Some(formatted) = format_source(&contents, indent, format_rust_code)? else {
+        return Ok(false);
+    };
 
-    if !edits.is_empty() {
-        if_write = true;
+    if check {
+        Ok(formatted != contents)
+    } else {
+        fs::write(path, formatted)?;
+        Ok(true)
     }
-
-    if if_write {
-        let out = dioxus_autofmt::apply_formats(&contents, edits);
-        fs::write(path, out)?;
-    }
-
-    Ok(len)
 }
 
 /// Read every .rs file accessible when considering the .gitignore and try to format it
@@ -168,30 +198,31 @@ fn autoformat_project(
         return Ok(());
     }
 
-    if files_to_format.is_empty() {
-        return Ok(());
-    }
-
     let indent = indentation_for(&files_to_format[0], split_line_attributes)?;
 
-    let counts = files_to_format
+    let (files_changed, files_failed) = files_to_format
         .into_par_iter()
-        .map(|path| {
-            let res = format_file(&path, indent.clone(), format_rust_code);
-            match res {
-                Ok(cnt) => Some(cnt),
+        .map(
+            |path| match format_file(&path, indent.clone(), format_rust_code, check) {
+                Ok(changed) => (usize::from(changed), 0),
                 Err(err) => {
                     tracing::error!("error formatting file : {}\n{:#?}", path.display(), err);
-                    None
+                    (0, 1)
                 }
-            }
-        })
-        .collect::<Vec<_>>();
+            },
+        )
+        .reduce(
+            || (0, 0),
+            |(changed, failed), (more_changed, more_failed)| {
+                (changed + more_changed, failed + more_failed)
+            },
+        );
 
-    let files_formatted: usize = counts.into_iter().flatten().sum();
-
-    if files_formatted > 0 && check {
-        bail!("{files_formatted} files needed formatting");
+    if check && files_failed > 0 {
+        bail!("Failed to format {files_failed} files");
+    }
+    if check && files_changed > 0 {
+        bail!("{files_changed} files need formatting");
     }
 
     Ok(())
