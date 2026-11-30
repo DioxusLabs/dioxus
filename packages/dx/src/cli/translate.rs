@@ -3,19 +3,17 @@ use crate::{Result, StructuredOutput};
 use anyhow::bail;
 use dioxus_rsx::{BodyNode, CallBody, TemplateBody};
 
-/// Translate some source file into Dioxus code
 #[derive(Clone, Debug, Parser)]
 pub(crate) struct Translate {
-    /// Activate debug mode
-    // short and long flags (-d, --debug) will be deduced from the field's name
+    /// Wrap the output in a component function and move any SVGs into an icons module
     #[clap(short, long)]
     pub(crate) component: bool,
 
-    /// Input file
+    /// Input HTML file
     #[clap(short, long)]
     pub(crate) file: Option<String>,
 
-    /// Input file
+    /// Raw HTML to translate
     #[clap(short, long)]
     pub(crate) raw: Option<String>,
 
@@ -125,8 +123,33 @@ fn determine_input(file: Option<String>, raw: Option<String>) -> Result<String> 
         bail!("No input file, source, or stdin to translate from.");
     }
 
+    Ok(read_stdin(std::io::stdin())?)
+}
+
+fn read_stdin(mut stdin: impl Read) -> std::io::Result<String> {
     let mut buffer = String::new();
-    std::io::stdin().read_to_string(&mut buffer).unwrap();
+    stdin.read_to_string(&mut buffer)?;
 
     Ok(buffer.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_stdin;
+
+    #[test]
+    fn read_stdin_trims_html() {
+        assert_eq!(read_stdin(&b" \n<div></div>\n"[..]).unwrap(), "<div></div>");
+    }
+
+    #[test]
+    fn read_stdin_accepts_empty_input() {
+        assert_eq!(read_stdin(&b""[..]).unwrap(), "");
+    }
+
+    #[test]
+    fn read_stdin_rejects_invalid_utf8() {
+        let error = read_stdin(&[0xff][..]).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
 }
