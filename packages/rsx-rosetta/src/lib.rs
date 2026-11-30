@@ -117,20 +117,22 @@ pub fn rsx_node_from_html(node: &Node) -> Option<BodyNode> {
 }
 
 fn html_attribute_literal(value: &str) -> HotLiteral {
-    let decoded = htmlentity::entity::decode(value.as_bytes());
-    if decoded.entity_count() == 0 {
+    if !value.contains('&') {
         return HotLiteral::from_raw_text(value);
     }
 
-    let mut bytes = Vec::with_capacity(value.len());
-    for (&byte, entity) in &decoded {
-        bytes.push(byte);
-        // Decoded braces must stay literal in RSX without changing existing escapes.
-        if entity.is_some() && matches!(byte, b'{' | b'}') {
-            bytes.push(byte);
+    let mut text = String::with_capacity(value.len());
+    // Keep source braces as written; only braces introduced by decoding need RSX escaping.
+    for chunk in value.split_inclusive(['{', '}']) {
+        let content = chunk.trim_end_matches(['{', '}']);
+        for ch in htmlize::unescape_attribute(content).chars() {
+            if matches!(ch, '{' | '}') {
+                text.push(ch);
+            }
+            text.push(ch);
         }
+        text.push_str(&chunk[content.len()..]);
     }
-    let text = String::from_utf8(bytes).expect("HTML entity decoding preserves UTF-8");
     HotLiteral::from_raw_text(&text)
 }
 
