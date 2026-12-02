@@ -539,6 +539,55 @@ mod tests {
         let _parsed: syn::Path = syn::parse2(input).unwrap();
     }
 
+    fn class_fields(component: &Component) -> Vec<&Attribute> {
+        component
+            .fields
+            .iter()
+            .filter(|attr| attr.name.to_string() == "class")
+            .collect()
+    }
+
+    #[test]
+    fn merges_repeated_class_fields() {
+        let input = quote! { Link { class: "a", class: "b", to: "/" } };
+        let component: Component = syn::parse2(input).unwrap();
+
+        assert!(component.diagnostics.is_empty());
+        assert_eq!(class_fields(&component).len(), 1);
+        let names = component
+            .fields
+            .iter()
+            .map(|attr| attr.name.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["class", "to"]);
+        assert!(component.to_token_stream().to_string().contains("\"a b\""));
+    }
+
+    #[test]
+    fn merges_repeated_class_field_with_if() {
+        let input = quote! { Link { class: "a", class: if x { "b" }, to: "/" } };
+        let component: Component = syn::parse2(input).unwrap();
+
+        assert!(component.diagnostics.is_empty());
+        assert_eq!(class_fields(&component).len(), 1);
+    }
+
+    #[test]
+    fn repeated_non_class_field_still_errors() {
+        let input = quote! { Link { foo: 1, foo: 2, to: "/" } };
+        let component: Component = syn::parse2(input).unwrap();
+
+        assert_eq!(component.diagnostics.len(), 1);
+        assert_eq!(
+            component
+                .fields
+                .iter()
+                .filter(|attr| attr.name.to_string() == "foo")
+                .count(),
+            2
+        );
+    }
+
     #[test]
     fn identifies_key() {
         let input = quote! {
