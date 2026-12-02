@@ -61,7 +61,7 @@ pub fn rsx_node_from_html(node: &Node) -> Option<BodyNode> {
                     // todo(jon): apply the namespaces to the attributes
                     let (_namespace, name) = name.split_once(':').unwrap_or(("", name));
 
-                    let value = HotLiteral::from_raw_text(value.as_deref().unwrap_or("false"));
+                    let value = html_attribute_literal(value.as_deref().unwrap_or("false"));
                     let attr = if let Some(name) = map_html_attribute_to_rsx(name) {
                         let name = if let Some(name) = name.strip_prefix("r#") {
                             Ident::new_raw(name, Span::call_site())
@@ -82,14 +82,14 @@ pub fn rsx_node_from_html(node: &Node) -> Option<BodyNode> {
             if !class.is_empty() {
                 attributes.push(Attribute::from_raw(
                     BuiltIn(Ident::new("class", Span::call_site())),
-                    AttrLiteral(HotLiteral::from_raw_text(&class)),
+                    AttrLiteral(html_attribute_literal(&class)),
                 ));
             }
 
             if let Some(id) = &el.id {
                 attributes.push(Attribute::from_raw(
                     BuiltIn(Ident::new("id", Span::call_site())),
-                    AttrLiteral(HotLiteral::from_raw_text(id)),
+                    AttrLiteral(html_attribute_literal(id)),
                 ));
             }
 
@@ -114,6 +114,26 @@ pub fn rsx_node_from_html(node: &Node) -> Option<BodyNode> {
         // We ignore comments
         Node::Comment(_) => None,
     }
+}
+
+fn html_attribute_literal(value: &str) -> HotLiteral {
+    if !value.contains('&') {
+        return HotLiteral::from_raw_text(value);
+    }
+
+    let mut text = String::with_capacity(value.len());
+    // Keep source braces as written; only braces introduced by decoding need RSX escaping.
+    for chunk in value.split_inclusive(['{', '}']) {
+        let content = chunk.trim_end_matches(['{', '}']);
+        for ch in htmlize::unescape_attribute(content).chars() {
+            if matches!(ch, '{' | '}') {
+                text.push(ch);
+            }
+            text.push(ch);
+        }
+        text.push_str(&chunk[content.len()..]);
+    }
+    HotLiteral::from_raw_text(&text)
 }
 
 /// Pull out all the svgs from the body and replace them with components of the same name
