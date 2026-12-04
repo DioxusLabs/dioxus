@@ -310,6 +310,7 @@ fn read_signal_prop_does_not_dirty_parent_when_value_is_not_partialeq() {
         static ITEMS: RefCell<Option<Signal<Vec<NonEq>>>> = const { RefCell::new(None) };
     }
     static PARENT_RENDERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static CHILD_RENDERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     struct NonEq(#[allow(dead_code)] u32);
 
@@ -342,12 +343,14 @@ fn read_signal_prop_does_not_dirty_parent_when_value_is_not_partialeq() {
 
     #[component]
     fn Child(items: ReadSignal<Vec<NonEq>>) -> Element {
+        CHILD_RENDERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         rsx! { div { "Items: {items.read().len()}" } }
     }
 
     let mut dom = VirtualDom::new(app);
     dom.rebuild_in_place();
     PARENT_RENDERS.store(0, std::sync::atomic::Ordering::Relaxed);
+    CHILD_RENDERS.store(0, std::sync::atomic::Ordering::Relaxed);
 
     let mut items = ITEMS.with(|slot| slot.borrow().expect("items signal captured"));
     items.write().push(NonEq(2));
@@ -357,6 +360,11 @@ fn read_signal_prop_does_not_dirty_parent_when_value_is_not_partialeq() {
         PARENT_RENDERS.load(std::sync::atomic::Ordering::Relaxed),
         1,
         "one signal write should only render the parent once"
+    );
+    assert_eq!(
+        CHILD_RENDERS.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "the child should still rerender once through its own subscription"
     );
 
     ITEMS.with(|slot| {
