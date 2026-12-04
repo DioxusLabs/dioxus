@@ -1,6 +1,6 @@
 use crate::{PathResolver, asset::AssetParser};
 use macro_string::MacroString;
-use manganis_core::{create_module_hash, get_class_mappings};
+use manganis_core::{create_module_hash, format_module_hash, get_class_mappings};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, TokenStreamExt, format_ident, quote};
 use syn::{
@@ -12,6 +12,7 @@ use syn::{
 
 pub(crate) struct CssModuleAttribute {
     asset_parser: AssetParser,
+    css_and_hash: Option<(String, u32)>,
 }
 
 impl Parse for CssModuleAttribute {
@@ -22,10 +23,19 @@ impl Parse for CssModuleAttribute {
 
         let _comma = input.parse::<Comma>();
 
+        let css_and_hash = asset.as_ref().ok().map(|asset| {
+            let css = std::fs::read_to_string(asset).expect("Unable to read css module file");
+            let hash = create_module_hash(css.as_str());
+            (css, hash)
+        });
+
         // Optional options
         let mut options = input.parse::<TokenStream>()?;
         if options.is_empty() {
             options = quote! { manganis::AssetOptions::css_module() }
+        }
+        if let Some((_, module_hash)) = css_and_hash.as_ref() {
+            options = quote! { (#options).into_asset_options().with_module_hash(#module_hash) };
         }
 
         let asset_parser = AssetParser {
@@ -34,7 +44,10 @@ impl Parse for CssModuleAttribute {
             options,
         };
 
-        Ok(Self { asset_parser })
+        Ok(Self {
+            asset_parser,
+            css_and_hash,
+        })
     }
 }
 
@@ -73,20 +86,19 @@ pub(crate) fn expand_css_module_struct(
     };
     attribute.asset_parser.to_tokens(&mut linker_tokens);
 
-    let asset = match attribute.asset_parser.asset.as_ref() {
-        Ok(path) => path,
-        Err(err) => {
-            let err = err.to_string();
-            tokens.append_all(quote! { compile_error!(#err) });
-            return;
-        }
-    };
-
-    let css = std::fs::read_to_string(asset).expect("Unable to read css module file");
+    if let Err(err) = attribute.asset_parser.asset.as_ref() {
+        let err = err.to_string();
+        tokens.append_all(quote! { compile_error!(#err) });
+        return;
+    }
 
     let mut values = Vec::new();
 
-    let hash = create_module_hash(asset);
+    let (css, hash) = attribute
+        .css_and_hash
+        .as_ref()
+        .expect("css module contents and hash should be computed for resolved assets");
+    let hash = format_module_hash(*hash);
     let class_mappings = get_class_mappings(css.as_str(), hash.as_str()).expect("Invalid css");
 
     // Generate class struct field tokens.
@@ -161,4 +173,42 @@ fn to_snake_case(input: &str) -> String {
     }
 
     new.replace('-', "_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embeds_content_hash_in_options() {
+        let attribute: CssModuleAttribute = syn::parse_str("\"/assets/css_module.css\"").unwrap();
+        let css = include_str!("../assets/css_module.css");
+        let hash = create_module_hash(css);
+
+        assert_eq!(attribute.css_and_hash, Some((css.to_string(), hash)));
+
+        let expected_options = quote! {
+            (manganis::AssetOptions::css_module()).into_asset_options().with_module_hash(#hash)
+        };
+        assert_eq!(
+            attribute.asset_parser.options.to_string(),
+            expected_options.to_string()
+        );
+    }
+
+    #[test]
+    fn generated_classes_use_the_embedded_content_hash() {
+        let attribute: CssModuleAttribute = syn::parse_str("\"/assets/css_module.css\"").unwrap();
+        let item_struct: ItemStruct = syn::parse_str("struct Styles;").unwrap();
+        let mut tokens = TokenStream::new();
+
+        expand_css_module_struct(&mut tokens, &attribute, &item_struct);
+
+        let css = include_str!("../assets/css_module.css");
+        let hash = format_module_hash(create_module_hash(css));
+        assert!(
+            tokens.to_string().contains(&format!("\"button-{hash}\"")),
+            "generated tokens did not contain the scoped class name: {tokens}"
+        );
+    }
 }

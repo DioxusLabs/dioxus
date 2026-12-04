@@ -57,6 +57,15 @@ impl AssetOptions {
     pub const fn into_asset_options(self) -> AssetOptions {
         self
     }
+
+    #[doc(hidden)]
+    /// Set the hash used to scope css module class names.
+    pub const fn with_module_hash(mut self, module_hash: u32) -> AssetOptions {
+        if let AssetVariant::CssModule(css_module) = self.variant {
+            self.variant = AssetVariant::CssModule(css_module.with_module_hash(module_hash));
+        }
+        self
+    }
 }
 
 /// A builder for [`AssetOptions`]

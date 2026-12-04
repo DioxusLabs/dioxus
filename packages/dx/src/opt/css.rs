@@ -8,7 +8,7 @@ use lightningcss::{
     stylesheet::{MinifyOptions, ParserOptions, StyleSheet},
     targets::{Browsers, Targets},
 };
-use manganis_core::{CssAssetOptions, CssModuleAssetOptions, create_module_hash, transform_css};
+use manganis_core::{CssAssetOptions, CssModuleAssetOptions, format_module_hash, transform_css};
 
 pub(crate) fn process_css(
     css_options: &CssAssetOptions,
@@ -71,7 +71,7 @@ pub(crate) fn process_css_module(
 
     src_name.push('-');
 
-    let hash = create_module_hash(source);
+    let hash = format_module_hash(css_options.module_hash());
     let css = transform_css(css.as_str(), hash.as_str()).map_err(|error| {
         anyhow!(
             "Invalid css for file `{}`\nError:\n{}",
@@ -220,4 +220,48 @@ pub(crate) fn hash_scss(
     hasher.write(css.as_bytes());
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use manganis_core::{AssetVariant, create_module_hash, format_module_hash};
+
+    #[test]
+    fn css_module_output_is_independent_of_checkout_location() {
+        let css = ".button { color: red; }\n";
+        let first_root = tempfile::tempdir().unwrap();
+        let second_root = tempfile::tempdir().unwrap();
+        let relative_path = Path::new("app/src/button/style.css");
+
+        let first_source = first_root.path().join(relative_path);
+        let second_source = second_root.path().join(relative_path);
+        for source in [&first_source, &second_source] {
+            std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+            std::fs::write(source, css).unwrap();
+        }
+
+        let module_hash = create_module_hash(css);
+        let hash = format_module_hash(module_hash);
+        let options = manganis::AssetOptions::css_module()
+            .with_minify(false)
+            .into_asset_options()
+            .with_module_hash(module_hash);
+        let AssetVariant::CssModule(css_options) = options.variant() else {
+            panic!("expected css module options");
+        };
+
+        let first_output = first_root.path().join("first.css");
+        let second_output = second_root.path().join("second.css");
+        process_css_module(css_options, &first_source, &first_output).unwrap();
+        process_css_module(css_options, &second_source, &second_output).unwrap();
+
+        let first_output = std::fs::read_to_string(first_output).unwrap();
+        let second_output = std::fs::read_to_string(second_output).unwrap();
+        assert_eq!(first_output, second_output);
+        assert!(
+            first_output.contains(&format!(".button-{hash}")),
+            "expected hash {hash} in output: {first_output}"
+        );
+    }
 }
