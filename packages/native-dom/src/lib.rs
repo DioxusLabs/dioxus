@@ -24,12 +24,12 @@ pub use events::{
 pub use write_once_attr::{CustomWidgetAttr, SubDocumentAttr};
 
 pub use blitz_dom::NodeId;
-use blitz_dom::{LocalName, Namespace, QualName, ns};
+use blitz_dom::{LocalName, Namespace, QualName};
 
-pub(crate) fn qual_name(local_name: &str, namespace: Option<&str>) -> QualName {
+pub(crate) fn qual_name(local_name: &str, ns: Namespace) -> QualName {
     QualName {
         prefix: None,
-        ns: namespace.map(Namespace::from).unwrap_or(ns!(html)),
+        ns,
         local: LocalName::from(local_name),
     }
 }

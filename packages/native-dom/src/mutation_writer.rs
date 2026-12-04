@@ -2,7 +2,7 @@
 use crate::{
     NodeId, mutation_buffer::MutationBuffer, qual_name, trace, write_once_attr::WriteOnceAttr,
 };
-use blitz_dom::{BaseDocument, Document, DocumentMutator, Widget};
+use blitz_dom::{BaseDocument, Document, DocumentMutator, Namespace, Widget, ns};
 use blitz_traits::events::DomEventKind;
 use dioxus_vdom::{BorrowedAttributeValue, ElementId, WriteMutations};
 use std::str::FromStr as _;
@@ -310,7 +310,10 @@ impl RealDom for BlitzBackend<'_> {
 
     fn create_element(&mut self, tag: &str, ns: Option<&str>) -> NodeId {
         trace!("create_element tag:{tag} ns:{ns:?}");
-        self.docm.create_element(qual_name(tag, ns), Vec::new())
+        self.docm.create_element(
+            qual_name(tag, ns.map(Namespace::from).unwrap_or(ns!(html))),
+            Vec::new(),
+        )
     }
 
     fn create_text(&mut self, value: &str) -> NodeId {
@@ -510,7 +513,7 @@ fn set_attribute_inner(
         return;
     }
 
-    let name = qual_name(local_name, Some(ns.unwrap_or("")));
+    let name = qual_name(local_name, ns.map(Namespace::from).unwrap_or(ns!()));
 
     // FIXME: more principled handling of special case attributes
     match value {
