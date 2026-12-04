@@ -1,7 +1,6 @@
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
-    path::Path,
 };
 
 use crate::{AssetOptions, AssetOptionsBuilder, AssetVariant};
@@ -25,6 +24,7 @@ use const_serialize::SerializeConst;
 pub struct CssModuleAssetOptions {
     minify: bool,
     preload: bool,
+    module_hash: u32,
 }
 
 impl Default for CssModuleAssetOptions {
@@ -44,6 +44,7 @@ impl CssModuleAssetOptions {
         Self {
             preload: false,
             minify: true,
+            module_hash: 0,
         }
     }
 
@@ -55,6 +56,17 @@ impl CssModuleAssetOptions {
     /// Check if the asset is preloaded
     pub const fn preloaded(&self) -> bool {
         self.preload
+    }
+
+    #[doc(hidden)]
+    /// Get the hash used to scope css module class names
+    pub const fn module_hash(&self) -> u32 {
+        self.module_hash
+    }
+
+    pub(crate) const fn with_module_hash(mut self, module_hash: u32) -> Self {
+        self.module_hash = module_hash;
+        self
     }
 }
 
@@ -96,13 +108,17 @@ impl AssetOptionsBuilder<CssModuleAssetOptions> {
     }
 }
 
-/// Create a hash for a css module based on the file path
-pub fn create_module_hash(css_path: &Path) -> String {
-    let path_string = css_path.to_string_lossy();
+/// Create a hash for a css module based on the file contents. The hash is truncated to 32 bits for use in class names.
+pub fn create_module_hash(css: &str) -> u32 {
     let mut hasher = DefaultHasher::new();
-    path_string.hash(&mut hasher);
-    let hash = hasher.finish();
-    format!("{:016x}", hash)[..8].to_string()
+    css.hash(&mut hasher);
+    (hasher.finish() >> 32) as u32
+}
+
+#[doc(hidden)]
+/// Format a css module hash for use in class names
+pub fn format_module_hash(hash: u32) -> String {
+    format!("{hash:08x}")
 }
 
 /// Collect CSS classes & ids.
@@ -205,4 +221,34 @@ pub fn collect_css_idents(css: &str) -> (HashSet<String>, HashSet<String>) {
     }
 
     (classes, ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::create_module_hash;
+    use crate::{AssetOptions, AssetVariant};
+    use const_serialize::{ConstVec, deserialize_const, serialize_const};
+
+    #[test]
+    fn module_hash_changes_with_contents() {
+        assert_ne!(
+            create_module_hash(".button { color: red; }"),
+            create_module_hash(".button { color: blue; }")
+        );
+    }
+
+    #[test]
+    fn module_hash_survives_const_serialization() {
+        let options = AssetOptions::css_module()
+            .into_asset_options()
+            .with_module_hash(0x1234abcd);
+        let serialized = serialize_const(&options, ConstVec::new());
+        let (_, deserialized) = deserialize_const!(AssetOptions, serialized.as_ref()).unwrap();
+
+        assert_eq!(options, deserialized);
+        let AssetVariant::CssModule(css_options) = deserialized.variant() else {
+            panic!("expected css module options");
+        };
+        assert_eq!(css_options.module_hash(), 0x1234abcd);
+    }
 }
