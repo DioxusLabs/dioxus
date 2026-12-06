@@ -204,9 +204,9 @@ impl VNode {
 
         let create_new = |state: &mut DiffState<'_, '_, '_, '_>| {
             if let Some(to) = state.to.as_deref_mut() {
-                let site = live_first
-                    .map(InsertionSite::before)
-                    .unwrap_or_else(|| insertion_site_for_slot(mount, slot, state.dom, context));
+                let site = live_first.map(InsertionSite::before).unwrap_or_else(|| {
+                    insertion_site_for_slot(mount, slot, state.dom, context.clone())
+                });
                 let runtime = state.dom.runtime.clone();
                 let dom = &mut *state.dom;
                 site.create_and_place_with_result(to, runtime, |to| {
@@ -899,7 +899,7 @@ impl VNode {
         };
 
         let first_slot = anchor.nodes().next().expect("dynamic anchor has nodes");
-        let site = insertion_site_for_slot(mount, first_slot, state.dom, context);
+        let site = insertion_site_for_slot(mount, first_slot, state.dom, context.clone());
         let runtime = state.dom.runtime.clone();
         let dom = &mut *state.dom;
 

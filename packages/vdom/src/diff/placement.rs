@@ -323,6 +323,7 @@ impl<'dom, 'ctx> PlacementResolver<'dom, 'ctx> {
     ) -> Option<T> {
         if let Some(frame) = self
             .context
+            .as_ref()
             .and_then(|context| context.for_mount(parent_mount))
         {
             let vnode = match version {
