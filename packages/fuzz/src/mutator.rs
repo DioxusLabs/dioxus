@@ -780,7 +780,7 @@ fn biased_attr(value: u8) -> AttrSpec {
         0 => AttrValueSpec::Text(value),
         1 => AttrValueSpec::Float(value),
         2 => AttrValueSpec::Int(value),
-        3 => AttrValueSpec::Bool(value % 2 == 0),
+        3 => AttrValueSpec::Bool(value.is_multiple_of(2)),
         4 => AttrValueSpec::Any(value),
         5 => AttrValueSpec::None,
         _ => AttrValueSpec::Listener,
@@ -1192,10 +1192,10 @@ mod tests {
     fn first_dynamic(model: &Model) -> Option<&DynamicSpec> {
         let mut found = None;
         model.root.visit(&mut |visit, _| {
-            if let ModelVisit::Dynamic(dynamic) = visit {
-                if found.is_none() {
-                    found = Some(dynamic);
-                }
+            if let ModelVisit::Dynamic(dynamic) = visit
+                && found.is_none()
+            {
+                found = Some(dynamic);
             }
         });
         found

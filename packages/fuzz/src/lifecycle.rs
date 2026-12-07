@@ -214,12 +214,11 @@ impl LifecycleState {
                     let current_context = guard.context.borrow().clone();
                     if let Some(next_context) = current_context
                         .retargeted_suspense_ancestor(old_parent, old_id, new_parent, new_id)
+                        && next_context != current_context
                     {
-                        if next_context != current_context {
-                            let key = guard.key.get();
-                            guard.context.replace(next_context.clone());
-                            retargeted.push((key, current_context, next_context));
-                        }
+                        let key = guard.key.get();
+                        guard.context.replace(next_context.clone());
+                        retargeted.push((key, current_context, next_context));
                     }
                 }
 

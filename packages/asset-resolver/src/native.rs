@@ -174,28 +174,26 @@ fn get_asset_root() -> PathBuf {
         target_os = "dragonfly",
         target_os = "netbsd",
         target_os = "openbsd",
-    )) {
-        if let Some(lib_dir) = cur_exe
-            .parent()
-            .and_then(|parent| parent.parent())
-            .map(|root| root.join("lib"))
-        {
-            // Try the product name from the compile-time env var first
-            if let Some(product_name) = dx_env::product_name() {
-                let path = lib_dir.join(&product_name);
-                if path.exists() {
-                    return path;
-                }
+    )) && let Some(lib_dir) = cur_exe
+        .parent()
+        .and_then(|parent| parent.parent())
+        .map(|root| root.join("lib"))
+    {
+        // Try the product name from the compile-time env var first
+        if let Some(product_name) = dx_env::product_name() {
+            let path = lib_dir.join(&product_name);
+            if path.exists() {
+                return path;
             }
+        }
 
-            // Fall back to scanning lib/ for a directory containing an `assets/` subfolder.
-            // This handles debug builds where DX_PRODUCT_NAME isn't baked in.
-            if let Ok(entries) = std::fs::read_dir(&lib_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.is_dir() && path.join("assets").is_dir() {
-                        return path;
-                    }
+        // Fall back to scanning lib/ for a directory containing an `assets/` subfolder.
+        // This handles debug builds where DX_PRODUCT_NAME isn't baked in.
+        if let Ok(entries) = std::fs::read_dir(&lib_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() && path.join("assets").is_dir() {
+                    return path;
                 }
             }
         }

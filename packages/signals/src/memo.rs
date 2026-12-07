@@ -186,11 +186,11 @@ where
             Ok(read)
         };
         // Subscribe to the current scope before returning the value
-        if let Ok(read) = &result {
-            if let Some(reactive_context) = ReactiveContext::current() {
-                tracing::trace!("Subscribing to the reactive context {}", reactive_context);
-                reactive_context.subscribe(read.subscribers.clone());
-            }
+        if let Ok(read) = &result
+            && let Some(reactive_context) = ReactiveContext::current()
+        {
+            tracing::trace!("Subscribing to the reactive context {}", reactive_context);
+            reactive_context.subscribe(read.subscribers.clone());
         }
         result.map(|read| <UnsyncStorage as AnyStorage>::map(read, |v| &v.value))
     }

@@ -182,10 +182,10 @@ impl VNodeSpec {
 
     pub(crate) fn collect_ready_suspense_keys(&self, out: &mut Vec<SuspenseReadyKey>) {
         self.visit(&mut |visit, _| {
-            if let ModelVisit::Dynamic(DynamicSpec::Suspense(spec)) = visit {
-                if spec.mode.is_ready() {
-                    out.push(spec.ready_key());
-                }
+            if let ModelVisit::Dynamic(DynamicSpec::Suspense(spec)) = visit
+                && spec.mode.is_ready()
+            {
+                out.push(spec.ready_key());
             }
         });
     }
@@ -205,10 +205,11 @@ impl VNodeSpec {
     ) -> Option<WakeMutationSpec> {
         let mut found = None;
         self.visit(&mut |visit, _| {
-            if let ModelVisit::Dynamic(DynamicSpec::Suspense(spec)) = visit {
-                if found.is_none() && spec.ready_key() == key {
-                    found = Some(spec.wake_mutation);
-                }
+            if let ModelVisit::Dynamic(DynamicSpec::Suspense(spec)) = visit
+                && found.is_none()
+                && spec.ready_key() == key
+            {
+                found = Some(spec.wake_mutation);
             }
         });
         found

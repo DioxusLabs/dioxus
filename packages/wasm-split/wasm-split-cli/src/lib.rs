@@ -542,10 +542,10 @@ impl<'a> Splitter<'a> {
                 }
                 ElementItems::Expressions(_ref_type, const_exprs) => {
                     for item in const_exprs.iter_mut() {
-                        if let &mut ConstExpr::RefFunc(id) = item {
-                            if unused_symbols.contains(&Node::Function(id)) {
-                                *item = ConstExpr::RefFunc(dummy_func);
-                            }
+                        if let &mut ConstExpr::RefFunc(id) = item
+                            && unused_symbols.contains(&Node::Function(id))
+                        {
+                            *item = ConstExpr::RefFunc(dummy_func);
                         }
                     }
                 }
@@ -579,16 +579,13 @@ impl<'a> Splitter<'a> {
 
                 ElementItems::Expressions(ref_type, const_exprs) => {
                     for (idx, expr) in const_exprs.iter().enumerate() {
-                        if let ConstExpr::RefFunc(id) = expr {
-                            if unique_symbols.contains(&Node::Function(*id)) {
-                                initializers.insert(
-                                    *offset + idx as i32,
-                                    ElementItems::Expressions(
-                                        *ref_type,
-                                        vec![ConstExpr::RefFunc(*id)],
-                                    ),
-                                );
-                            }
+                        if let ConstExpr::RefFunc(id) = expr
+                            && unique_symbols.contains(&Node::Function(*id))
+                        {
+                            initializers.insert(
+                                *offset + idx as i32,
+                                ElementItems::Expressions(*ref_type, vec![ConstExpr::RefFunc(*id)]),
+                            );
                         }
                     }
                 }
@@ -665,10 +662,10 @@ impl<'a> Splitter<'a> {
     /// Remove un-needed stuff and then hoist
     fn prune_split_module(&self, out: &mut Module) {
         // Clear the module's start/main
-        if let Some(start) = out.start.take() {
-            if let Some(export) = out.exports.get_exported_func(start) {
-                out.exports.delete(export.id());
-            }
+        if let Some(start) = out.start.take()
+            && let Some(export) = out.exports.get_exported_func(start)
+        {
+            out.exports.delete(export.id());
         }
 
         // We're going to import the funcref table, so wipe it altogether
@@ -761,20 +758,18 @@ impl<'a> Splitter<'a> {
 
             // And then assign chunks of the data to new data entries that will override the individual slots
             for unique in unique_symbols {
-                if let Node::DataSymbol(id) = unique {
-                    if let Some(symbol) = self.data_symbols.get(id) {
-                        if symbol.which_data_segment == idx {
-                            let range =
-                                symbol.segment_offset..symbol.segment_offset + symbol.symbol_size;
-                            let offset = ConstExpr::Value(ir::Value::I32(
-                                data_offset + symbol.segment_offset as i32,
-                            ));
-                            out.data.add(
-                                DataKind::Active { memory, offset },
-                                contents[range].to_vec(),
-                            );
-                        }
-                    }
+                if let Node::DataSymbol(id) = unique
+                    && let Some(symbol) = self.data_symbols.get(id)
+                    && symbol.which_data_segment == idx
+                {
+                    let range = symbol.segment_offset..symbol.segment_offset + symbol.symbol_size;
+                    let offset = ConstExpr::Value(ir::Value::I32(
+                        data_offset + symbol.segment_offset as i32,
+                    ));
+                    out.data.add(
+                        DataKind::Active { memory, offset },
+                        contents[range].to_vec(),
+                    );
                 }
             }
         }

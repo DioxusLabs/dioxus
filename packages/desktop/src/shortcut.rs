@@ -115,10 +115,10 @@ impl ShortcutRegistry {
         let mut shortcuts = self.shortcuts.borrow_mut();
         if let Some(callbacks) = shortcuts.get_mut(&id.id) {
             let _ = callbacks.callbacks.remove(id.number);
-            if callbacks.callbacks.is_empty() {
-                if let Some(_shortcut) = shortcuts.remove(&id.id) {
-                    let _ = self.manager.unregister(_shortcut.shortcut);
-                }
+            if callbacks.callbacks.is_empty()
+                && let Some(_shortcut) = shortcuts.remove(&id.id)
+            {
+                let _ = self.manager.unregister(_shortcut.shortcut);
             }
         }
     }

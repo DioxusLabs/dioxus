@@ -312,12 +312,11 @@ fn apply_template_edit(
     match edit {
         TemplateEdit::SetNode { node, kind } => {
             vnode.template.cache_key = None;
-            if let Some(path) = select(vnode.template.node_paths(), *node) {
-                if let Some(node) = vnode.template.node_mut(&path) {
-                    if can_apply_template_node_kind(kind, can_grow) {
-                        node.set_kind(kind, next_suspense_id, next_component_id);
-                    }
-                }
+            if let Some(path) = select(vnode.template.node_paths(), *node)
+                && let Some(node) = vnode.template.node_mut(&path)
+                && can_apply_template_node_kind(kind, can_grow)
+            {
+                node.set_kind(kind, next_suspense_id, next_component_id);
             }
         }
         TemplateEdit::Roots { edit } => {
@@ -334,30 +333,28 @@ fn apply_template_edit(
         }
         TemplateEdit::Children { element, edit } => {
             vnode.template.cache_key = None;
-            if let Some(path) = select(vnode.template.element_paths(), *element) {
-                if let Some(TemplateNodeSpec::Element { children, .. }) =
+            if let Some(path) = select(vnode.template.element_paths(), *element)
+                && let Some(TemplateNodeSpec::Element { children, .. }) =
                     vnode.template.element_mut(&path)
-                {
-                    apply_template_node_list_edit(
-                        children,
-                        edit,
-                        0,
-                        MAX_CHILDREN,
-                        can_grow,
-                        next_suspense_id,
-                        next_component_id,
-                    );
-                }
+            {
+                apply_template_node_list_edit(
+                    children,
+                    edit,
+                    0,
+                    MAX_CHILDREN,
+                    can_grow,
+                    next_suspense_id,
+                    next_component_id,
+                );
             }
         }
         TemplateEdit::Attrs { element, edit } => {
             vnode.template.cache_key = None;
-            if let Some(path) = select(vnode.template.element_paths(), *element) {
-                if let Some(TemplateNodeSpec::Element { attrs, .. }) =
+            if let Some(path) = select(vnode.template.element_paths(), *element)
+                && let Some(TemplateNodeSpec::Element { attrs, .. }) =
                     vnode.template.element_mut(&path)
-                {
-                    apply_capped_list_edit(attrs, edit, MAX_TEMPLATE_ATTRS);
-                }
+            {
+                apply_capped_list_edit(attrs, edit, MAX_TEMPLATE_ATTRS);
             }
         }
         TemplateEdit::Fragment { node, edit } => {
@@ -392,10 +389,8 @@ fn apply_fragment_edit(vnode: &mut VNodeSpec, slot: u8, edit: &FragmentEdit, can
             }
         }
         FragmentEdit::Children(ListEdit::Insert { index, item }) => {
-            if can_grow {
-                if let Some(children) = selected_fragment_mut(vnode, slot) {
-                    insert_fragment_child(children, *index, *item);
-                }
+            if can_grow && let Some(children) = selected_fragment_mut(vnode, slot) {
+                insert_fragment_child(children, *index, *item);
             }
         }
         FragmentEdit::Children(ListEdit::Remove { index }) => {
