@@ -7,7 +7,7 @@ description = "Core building blocks for Dioxus user interfaces"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/DioxusLabs/dioxus/"
 homepage = "https://dioxuslabs.com"
-rust-version = "1.85.0"
+rust-version = "1.96.1"
 
 [dependencies]
 dioxus-config-macros = { workspace = true }
@@ -32,3 +32,6 @@ html = ["dep:dioxus-html"]
 document = ["dep:dioxus-document"]
 wasm-split = ["dep:wasm-splitter", "dioxus-config-macros/wasm-split"]
 manganis_08 = ["dioxus-vdom/manganis_08"]
+
+[lints]
+workspace = true

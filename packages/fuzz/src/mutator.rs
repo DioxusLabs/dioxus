@@ -780,7 +780,7 @@ fn biased_attr(value: u8) -> AttrSpec {
         0 => AttrValueSpec::Text(value),
         1 => AttrValueSpec::Float(value),
         2 => AttrValueSpec::Int(value),
-        3 => AttrValueSpec::Bool(value % 2 == 0),
+        3 => AttrValueSpec::Bool(value.is_multiple_of(2)),
         4 => AttrValueSpec::Any(value),
         5 => AttrValueSpec::None,
         _ => AttrValueSpec::Listener,

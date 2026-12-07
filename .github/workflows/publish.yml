@@ -40,7 +40,7 @@ env:
   # PRERELEASE_TAG: ${{ github.event.inputs.channel == 'main' && '-pre' || '' }}
   RELEASE_TAG: ${{ github.event.inputs.channel }}
   RELEASE_POST: ${{ github.event.inputs.post }}
-  rust_stable: 1.94.0
+  rust_stable: 1.96.1
 
 jobs:
   release-cli:

@@ -16,3 +16,6 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 dioxus = { path = "../dioxus", features = ["router"] }
+
+[lints]
+workspace = true

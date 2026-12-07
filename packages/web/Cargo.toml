@@ -125,3 +125,6 @@ dioxus-web = { path = ".", features = ["hydrate"] }
 
 [package.metadata.docs.rs]
 cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
+
+[lints]
+workspace = true

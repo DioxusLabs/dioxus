@@ -437,7 +437,7 @@ fn toggle_suspense() {
         rsx! {
             SuspenseBoundary {
                 fallback: |_| rsx! { "fallback" },
-                if generation() % 2 == 0 {
+                if generation().is_multiple_of(2) {
                     Page {}
                 } else {
                     Home {}
