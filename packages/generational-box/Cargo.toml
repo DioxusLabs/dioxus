@@ -7,7 +7,7 @@ description = "A box backed by a generational runtime"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/DioxusLabs/dioxus/"
 keywords = ["generational", "box", "memory", "allocator"]
-rust-version = "1.85.0"
+rust-version = "1.96.1"
 
 [dependencies]
 parking_lot = { workspace = true }

@@ -7,7 +7,7 @@ description = "CLI for building fullstack web, desktop, and mobile apps with a s
 repository = "https://github.com/DioxusLabs/dioxus/"
 license = "MIT OR Apache-2.0"
 keywords = ["mobile", "gui", "cli", "dioxus", "wasm"]
-rust-version = "1.93.0"
+rust-version = "1.96.1"
 
 [dependencies]
 dioxus-autofmt = { workspace = true }
@@ -84,12 +84,9 @@ which = { version = "8.0.0" }
 # plugin packages
 open = { workspace = true }
 cargo-generate = "=0.25.0"
-# cargo-generate pulls in liquid -> kstring. kstring 2.0.3 raised its
-# rust-version to 1.96, above the toolchain the workspace builds with.
-kstring = "=2.0.2"
-# cargo-generate also pulls in cargo-util-schemas. 0.14.2 raised its rust-version
-# to 1.96, above the toolchain the workspace builds with.
-cargo-util-schemas = "=0.14.1"
+# cargo-generate also pulls in cargo-util-schemas. 0.14.3 raised its rust-version
+# to 1.97, above the workspace MSRV.
+cargo-util-schemas = "=0.14.2"
 toml_edit = "0.25.11"
 
 # formatting
@@ -171,8 +168,6 @@ fs2 = "0.4.3"
 sentry-backtrace = "0.42.0"
 nucleo = "0.5.0"
 
-# 0.5.12 rust-version is too high
-home = "=0.5.11"
 clap_complete = { version = "4.5.65", features = ["unstable-dynamic"] }
 
 [target.'cfg(target_env = "musl")'.dependencies]
