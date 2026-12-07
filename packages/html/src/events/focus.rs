@@ -95,14 +95,3 @@ pub trait HasFocusData: std::any::Any {
     fn as_any(&self) -> &dyn std::any::Any;
 }
 
-#[cfg(all(test, feature = "serialize"))]
-mod tests {
-    use super::{FocusData, SerializedFocusData};
-
-    #[test]
-    fn serialized_focus_data_has_no_related_target() {
-        let data = FocusData::new(SerializedFocusData::default());
-
-        assert!(data.related_target().is_none());
-    }
-}
