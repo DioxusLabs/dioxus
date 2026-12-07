@@ -57,3 +57,6 @@ doc-scrape-examples = true
 name = "simple_router"
 path = "../../examples/06-routing/simple_router.rs"
 doc-scrape-examples = true
+
+[lints]
+workspace = true

@@ -123,6 +123,10 @@ exclude = ["packages/stores/tests/visibility-helper"]
 [workspace.package]
 version = "0.8.0-alpha.4"
 
+[workspace.lints.clippy]
+# Don't force nested `if`/`if let` into let chains.
+collapsible_if = "allow"
+
 # dependencies that are shared across packages
 [workspace.dependencies]
 dioxus = { path = "packages/dioxus", version = "=0.8.0-alpha.4" }
@@ -1132,3 +1136,6 @@ doc-scrape-examples = true
 [[example]]
 name = "__scrape_example_list"
 path = "examples/scripts/scrape_examples.rs"
+
+[lints]
+workspace = true

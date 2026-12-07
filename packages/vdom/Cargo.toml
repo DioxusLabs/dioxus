@@ -1,3 +1,6 @@
+[lints.clippy]
+collapsible_if = "allow"
+
 [lints.rust]
 # Allow `#[cfg(coverage_nightly)]` to gate nightly-only coverage attributes
 # (`#![feature(coverage_attribute)]` and `#[coverage(off)]`) on

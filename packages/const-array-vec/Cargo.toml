@@ -11,3 +11,6 @@ keywords = ["const", "vec"]
 rust-version = "1.96.1"
 
 [dependencies]
+
+[lints]
+workspace = true

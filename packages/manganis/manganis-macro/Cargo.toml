@@ -29,3 +29,6 @@ default = []
 [dev-dependencies]
 manganis = { path = "../manganis" }
 tempfile = { workspace = true }
+
+[lints]
+workspace = true

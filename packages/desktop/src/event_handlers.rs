@@ -58,10 +58,10 @@ impl WindowEventHandlers {
             let _lock = crate::android_sync_lock::android_runtime_lock();
 
             // if this event does not apply to the window this listener cares about, continue
-            if let Event::WindowEvent { window_id, .. } = event
-                && *window_id != handler.window_id
-            {
-                continue;
+            if let Event::WindowEvent { window_id, .. } = event {
+                if *window_id != handler.window_id {
+                    continue;
+                }
             }
 
             (handler.handler)(event, target)

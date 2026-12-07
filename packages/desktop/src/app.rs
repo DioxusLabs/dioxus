@@ -154,12 +154,12 @@ impl App {
             button,
             button_state: _,
         } = event
-            && button == tray_icon::MouseButton::Left
-            && self.tray_icon_show_window_on_click
         {
-            for app_webview in self.webviews.values() {
-                app_webview.desktop_context.window.set_visible(true);
-                app_webview.desktop_context.window.set_focus();
+            if button == tray_icon::MouseButton::Left && self.tray_icon_show_window_on_click {
+                for app_webview in self.webviews.values() {
+                    app_webview.desktop_context.window.set_visible(true);
+                    app_webview.desktop_context.window.set_focus();
+                }
             }
         }
     }
@@ -268,12 +268,14 @@ impl App {
     }
 
     pub fn handle_browser_open(&mut self, msg: IpcMessage) {
-        if let Some(temp) = msg.params().as_object()
-            && temp.contains_key("href")
-            && let Some(href) = temp.get("href").and_then(|v| v.as_str())
-            && let Err(err) = webbrowser::open(href)
-        {
-            tracing::error!("Failed to open URL: {}", err);
+        if let Some(temp) = msg.params().as_object() {
+            if temp.contains_key("href") {
+                if let Some(href) = temp.get("href").and_then(|v| v.as_str()) {
+                    if let Err(err) = webbrowser::open(href) {
+                        tracing::error!("Failed to open URL: {}", err);
+                    }
+                }
+            }
         }
     }
 

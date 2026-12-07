@@ -195,3 +195,6 @@ pkg-fmt = "zip"
 
 [package.metadata.docs.rs]
 all-features = false
+
+[lints]
+workspace = true

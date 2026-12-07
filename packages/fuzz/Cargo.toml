@@ -17,5 +17,8 @@ mutatis = { version = "0.5.2", features = ["alloc", "derive"] }
 postcard = { workspace = true, features = ["alloc"] }
 serde = { workspace = true, features = ["derive"] }
 
+[lints.clippy]
+collapsible_if = "allow"
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }

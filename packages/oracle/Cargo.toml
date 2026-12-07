@@ -16,3 +16,6 @@ pretty_assertions = { workspace = true }
 
 [dev-dependencies]
 dioxus = { path = "../dioxus" }
+
+[lints]
+workspace = true

@@ -10,10 +10,10 @@ use dioxus_vdom::{Attribute, ScopeId, generation};
 fn attr_value(nodes: &[SnapshotNode], tag: &str, attr: &str) -> Option<String> {
     for node in nodes {
         if let SnapshotNode::Element { tag: node_tag, attrs, children, .. } = node {
-            if node_tag == tag
-                && let Some(found) = attrs.iter().find(|a| a.name == attr)
-            {
-                return Some(found.value.clone());
+            if node_tag == tag {
+                if let Some(found) = attrs.iter().find(|a| a.name == attr) {
+                    return Some(found.value.clone());
+                }
             }
             if let Some(found) = attr_value(children, tag, attr) {
                 return Some(found);

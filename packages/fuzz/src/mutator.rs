@@ -1192,10 +1192,10 @@ mod tests {
     fn first_dynamic(model: &Model) -> Option<&DynamicSpec> {
         let mut found = None;
         model.root.visit(&mut |visit, _| {
-            if let ModelVisit::Dynamic(dynamic) = visit
-                && found.is_none()
-            {
-                found = Some(dynamic);
+            if let ModelVisit::Dynamic(dynamic) = visit {
+                if found.is_none() {
+                    found = Some(dynamic);
+                }
             }
         });
         found

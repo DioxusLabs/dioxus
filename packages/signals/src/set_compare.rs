@@ -37,10 +37,10 @@ impl<R: Eq + Hash + 'static, S: Storage<SignalData<bool>> + 'static> SetCompare<
             let subscribers = subscribers.read();
             let mut previous = previous.write();
 
-            if let Some(previous) = previous.take()
-                && let Some(mut value) = subscribers.get(&previous).cloned()
-            {
-                *value.write() = false;
+            if let Some(previous) = previous.take() {
+                if let Some(mut value) = subscribers.get(&previous).cloned() {
+                    *value.write() = false;
+                }
             }
 
             let current = f();

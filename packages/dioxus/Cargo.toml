@@ -121,3 +121,6 @@ dioxus = { path = "." }
 [package.metadata.docs.rs]
 cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
 features = ["router", "timers", "ssr", "web", "fullstack", "signals", "hooks", "html", "liveview", "server", "warnings"]
+
+[lints]
+workspace = true

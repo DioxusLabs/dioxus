@@ -1155,11 +1155,12 @@ impl RendererOracle {
 
     fn collect_element_ids_by_tag(&self, node: NodeId, tag: &str, out: &mut Vec<ElementId>) {
         let n = self.arena.node(node);
-        if let NodeKind::Element { tag: t, .. } = &n.kind
-            && t == tag
-            && let Some(id) = self.element_id_for_node(node)
-        {
-            out.push(id);
+        if let NodeKind::Element { tag: t, .. } = &n.kind {
+            if t == tag {
+                if let Some(id) = self.element_id_for_node(node) {
+                    out.push(id);
+                }
+            }
         }
         for &child in &n.children {
             self.collect_element_ids_by_tag(child, tag, out);
