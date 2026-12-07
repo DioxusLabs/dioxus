@@ -55,6 +55,7 @@ features = [
     "DataTransferItem",
     "Document",
     "DomRectReadOnly",
+    "EventTarget",
     "DragEvent",
     "FocusEvent",
     "History",

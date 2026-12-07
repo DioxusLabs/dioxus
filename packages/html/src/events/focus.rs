@@ -37,6 +37,16 @@ impl FocusData {
     pub fn downcast<T: 'static>(&self) -> Option<&T> {
         self.inner.as_any().downcast_ref::<T>()
     }
+
+    /// Get the other element involved in this focus transition, if available.
+    ///
+    /// This is the browser's `FocusEvent.relatedTarget`. It is `None` when
+    /// the renderer cannot provide a mounted element or the related target is
+    /// not an element.
+    #[inline]
+    pub fn related_target(&self) -> Option<crate::MountedData> {
+        self.inner.related_target()
+    }
 }
 
 #[cfg(feature = "serialize")]
@@ -76,6 +86,23 @@ impl<'de> serde::Deserialize<'de> for FocusData {
 }
 
 pub trait HasFocusData: std::any::Any {
-    /// return self as Any
+    /// Return the other element involved in this focus transition, if available.
+    fn related_target(&self) -> Option<crate::MountedData> {
+        None
+    }
+
+    /// Return self as Any.
     fn as_any(&self) -> &dyn std::any::Any;
+}
+
+#[cfg(all(test, feature = "serialize"))]
+mod tests {
+    use super::{FocusData, SerializedFocusData};
+
+    #[test]
+    fn serialized_focus_data_has_no_related_target() {
+        let data = FocusData::new(SerializedFocusData::default());
+
+        assert!(data.related_target().is_none());
+    }
 }
