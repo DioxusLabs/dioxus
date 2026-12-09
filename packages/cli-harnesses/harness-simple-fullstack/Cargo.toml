@@ -11,3 +11,6 @@ dioxus = { workspace = true, features = ["fullstack"] }
 [features]
 web=["dioxus/web"]
 server=["dioxus/server"]
+
+[lints]
+workspace = true

@@ -20,3 +20,6 @@ serde_json.workspace = true
 [[bin]]
 name = "cli-optimization-old-cli"
 path = "src/old_cli.rs"
+
+[lints]
+workspace = true

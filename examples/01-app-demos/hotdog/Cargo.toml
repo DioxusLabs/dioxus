@@ -21,3 +21,6 @@ native = ["dioxus/native"]
 mobile = ["dioxus/mobile"]
 server = ["dioxus/server", "dep:rusqlite"]
 production = []
+
+[lints]
+workspace = true

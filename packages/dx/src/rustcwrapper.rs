@@ -88,11 +88,7 @@ pub fn run_rustc() -> ExitCode {
 
     // Run the actual rustc command.
     // We want all stdout/stderr to be inherited, so the user sees the compiler output.
-    let mut cmd = std::process::Command::new("rustc");
-
-    // The first argument in `captured_args` is the rustc path, which we need to skip
-    // when passing arguments to the `rustc` command we are spawning.
-    cmd.args(captured_args.iter().skip(1));
+    let mut cmd = rustc_command(&captured_args);
     cmd.envs(rustc_args.envs);
     cmd.current_dir(rustc_args.cwd);
     cmd.stdout(std::process::Stdio::inherit());
@@ -101,6 +97,20 @@ pub fn run_rustc() -> ExitCode {
     // Spawn the process and propagate its exit code.
     let status = cmd.status().expect("Failed to execute rustc command");
     std::process::exit(status.code().unwrap_or(1)); // Exit with 1 if process was killed by signal
+}
+
+/// The rustc command for the arguments cargo hands a workspace wrapper.
+///
+/// The first argument in `captured_args` is the rustc path cargo chose (from `RUSTC`, `build.rustc`,
+/// or its own lookup), and the rest are its arguments. We run that rustc rather than whichever `rustc`
+/// happens to be first on `PATH`, which may be another toolchain.
+fn rustc_command(captured_args: &[String]) -> std::process::Command {
+    let rustc = captured_args
+        .first()
+        .expect("cargo passes the rustc path as the first argument to a workspace wrapper");
+    let mut cmd = std::process::Command::new(rustc);
+    cmd.args(&captured_args[1..]);
+    cmd
 }
 
 fn write_rustc_args(args_dir: &PathBuf, rustc_args: &RustcArgs) {
@@ -176,4 +186,32 @@ fn has_linking_args() -> bool {
     }
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rustc_command_runs_the_rustc_cargo_hands_the_wrapper() {
+        let captured_args = vec![
+            "/toolchains/stable/bin/rustc".to_string(),
+            "--crate-name".to_string(),
+            "app".to_string(),
+            "src/main.rs".to_string(),
+        ];
+        let cmd = rustc_command(&captured_args);
+        assert_eq!(cmd.get_program(), "/toolchains/stable/bin/rustc");
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            ["--crate-name", "app", "src/main.rs"]
+        );
+    }
+
+    #[test]
+    fn rustc_command_with_only_the_rustc_path_passes_no_arguments() {
+        let cmd = rustc_command(&["rustc".to_string()]);
+        assert_eq!(cmd.get_program(), "rustc");
+        assert_eq!(cmd.get_args().count(), 0);
+    }
 }

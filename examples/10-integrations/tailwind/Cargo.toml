@@ -17,3 +17,6 @@ dioxus = { workspace = true }
 default = ["desktop"]
 web = ["dioxus/web"]
 desktop = ["dioxus/desktop"]
+
+[lints]
+workspace = true
