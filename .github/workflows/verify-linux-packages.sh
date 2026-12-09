@@ -31,10 +31,20 @@ if [[ "$packaged_rpm_requires" != "$RPM_REQUIRES" ]]; then
   exit 1
 fi
 
-rpm -qp --recommends "$rpm_pkg" | grep -Fqx "$RPM_RECOMMENDS"
-rpm -qp --provides "$rpm_pkg" | grep -Fqx "$RPM_PROVIDES"
-rpm -qp --conflicts "$rpm_pkg" | grep -Fqx "$RPM_CONFLICTS"
-rpm -qp --obsoletes "$rpm_pkg" | grep -Fqx "$RPM_OBSOLETES"
+# Report the packaged entries when an expected one is absent.
+expect_rpm_entry() {
+  local relation=$1 expected=$2 packaged
+  packaged=$(rpm -qp "--${relation}" "$rpm_pkg")
+  if ! grep -Fqx "$expected" <<<"$packaged"; then
+    echo "rpm ${relation} mismatch: expected an entry '$expected', got '$packaged'" >&2
+    exit 1
+  fi
+}
+
+expect_rpm_entry recommends "$RPM_RECOMMENDS"
+expect_rpm_entry provides "$RPM_PROVIDES"
+expect_rpm_entry conflicts "$RPM_CONFLICTS"
+expect_rpm_entry obsoletes "$RPM_OBSOLETES"
 
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
