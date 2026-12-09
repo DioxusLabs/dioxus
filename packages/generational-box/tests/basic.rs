@@ -178,7 +178,7 @@ fn fuzz_rc() {
             println!("created new box {key:?}");
             let mut keys = vec![key];
             for _ in 0..rand::random::<u8>() % 10 {
-                if rand::random::<u8>() % 2 == 0 {
+                if rand::random::<u8>().is_multiple_of(2) {
                     let owner = S::owner();
                     let key = owner.insert_reference(key).unwrap();
                     println!("created new reference {key:?}");

@@ -218,7 +218,7 @@ fn toggle_template() {
 
     #[component]
     fn Comp(children: Element) -> Element {
-        let show = generation() % 2 == 0;
+        let show = generation().is_multiple_of(2);
 
         rsx! {
             if show {

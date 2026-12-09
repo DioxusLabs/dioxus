@@ -16,3 +16,6 @@ dunce = { workspace = true, optional = true }
 [features]
 default = ["canonicalize"]
 canonicalize = ["dep:dunce"]
+
+[lints]
+workspace = true
