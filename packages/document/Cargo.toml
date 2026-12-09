@@ -26,3 +26,6 @@ lazy-js-bundle = { workspace = true }
 [dev-dependencies]
 dioxus = { path = "../dioxus" }
 dioxus-vdom-template = { path = "../vdom-template" }
+
+[lints]
+workspace = true

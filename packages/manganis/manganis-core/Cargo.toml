@@ -20,3 +20,6 @@ winnow = { workspace = true }
 
 [dev-dependencies]
 manganis = { path = "../manganis" }
+
+[lints]
+workspace = true

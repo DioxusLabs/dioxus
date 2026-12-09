@@ -28,3 +28,6 @@ web-sys = { workspace = true, features = [
 ] }
 getrandom = { workspace = true, features = ["wasm_js"] }
 reqwest = { workspace = true, features = ["json"] }
+
+[lints]
+workspace = true

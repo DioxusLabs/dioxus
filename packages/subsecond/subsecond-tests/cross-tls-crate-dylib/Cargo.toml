@@ -9,3 +9,6 @@ publish = false
 # crate-type = ["dylib"]
 
 [dependencies]
+
+[lints]
+workspace = true

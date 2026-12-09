@@ -5,7 +5,7 @@ authors = ["Dioxus Labs"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
-rust-version = "1.85.0"
+rust-version = "1.96.1"
 
 [dependencies]
 dioxus = { workspace = true }
@@ -16,6 +16,9 @@ dioxus-ssr = { workspace = true }
 mutatis = { version = "0.5.2", features = ["alloc", "derive"] }
 postcard = { workspace = true, features = ["alloc"] }
 serde = { workspace = true, features = ["derive"] }
+
+[lints.clippy]
+collapsible_if = "allow"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
