@@ -1,6 +1,6 @@
 use crate::unified_bindings::Interpreter as Channel;
-use dioxus_core::WriteMutations;
-use dioxus_core_types::event_bubbles;
+use dioxus_html::event_bubbles;
+use dioxus_vdom::WriteMutations;
 
 /// The state needed to apply mutations to a channel. This state should be kept across all mutations for the app
 #[derive(Default)]
@@ -23,11 +23,11 @@ impl MutationState {
 }
 
 impl WriteMutations for MutationState {
-    fn push_id(&mut self, id: dioxus_core::ElementId) {
+    fn push_id(&mut self, id: dioxus_vdom::ElementId) {
         self.channel.push_id(id.raw() as u32);
     }
 
-    fn set_id(&mut self, id: dioxus_core::ElementId) {
+    fn set_id(&mut self, id: dioxus_vdom::ElementId) {
         self.channel.set_id(id.raw() as u32);
     }
 
@@ -67,29 +67,36 @@ impl WriteMutations for MutationState {
         self.channel.insert_before_top(m as u16);
     }
 
-    fn set_attribute(&mut self, name: &str, ns: Option<&str>, value: &dioxus_core::AttributeValue) {
+    fn set_attribute(
+        &mut self,
+        name: &str,
+        ns: Option<&str>,
+        value: dioxus_vdom::BorrowedAttributeValue<'_>,
+    ) {
         match value {
-            dioxus_core::AttributeValue::Text(txt) => {
+            dioxus_vdom::BorrowedAttributeValue::Text(txt) => {
                 self.channel
                     .set_current_attribute(name, txt, ns.unwrap_or_default())
             }
-            dioxus_core::AttributeValue::Float(f) => {
+            dioxus_vdom::BorrowedAttributeValue::Float(f) => {
                 self.channel
                     .set_current_attribute(name, &f.to_string(), ns.unwrap_or_default())
             }
-            dioxus_core::AttributeValue::Int(n) => {
+            dioxus_vdom::BorrowedAttributeValue::Int(n) => {
                 self.channel
                     .set_current_attribute(name, &n.to_string(), ns.unwrap_or_default())
             }
-            dioxus_core::AttributeValue::Bool(b) => self.channel.set_current_attribute(
+            dioxus_vdom::BorrowedAttributeValue::Bool(b) => self.channel.set_current_attribute(
                 name,
-                if *b { "true" } else { "false" },
+                if b { "true" } else { "false" },
                 ns.unwrap_or_default(),
             ),
-            dioxus_core::AttributeValue::None => self
+            dioxus_vdom::BorrowedAttributeValue::None => self
                 .channel
                 .remove_current_attribute(name, ns.unwrap_or_default()),
-            _ => unreachable!("Any attributes are not supported by the current renderer"),
+            dioxus_vdom::BorrowedAttributeValue::Any(_) => {
+                unreachable!("Any attributes are not supported by the current renderer")
+            }
         }
     }
 

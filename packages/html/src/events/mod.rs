@@ -10,6 +10,29 @@ pub fn set_event_converter(converter: Box<dyn HtmlEventConverter>) {
     *EVENT_CONVERTER.write().unwrap() = Some(converter);
 }
 
+/// Replaces the active global [`HtmlEventConverter`], returning the previously installed converter if any.
+///
+/// Do not call this from inside an [`HtmlEventConverter`] method, as the global converter lock is held during conversion.
+#[inline]
+pub fn swap_event_converter(
+    converter: Box<dyn HtmlEventConverter>,
+) -> Option<Box<dyn HtmlEventConverter>> {
+    EVENT_CONVERTER.write().unwrap().replace(converter)
+}
+
+/// Atomically updates the active global [`HtmlEventConverter`], passing the previously installed converter into `f`.
+///
+/// This enables embedded or secondary renderers to wrap an existing host converter without losing host event handling.
+/// Do not call this from inside an [`HtmlEventConverter`] method, as the global converter lock is held during conversion.
+#[inline]
+pub fn update_event_converter(
+    f: impl FnOnce(Option<Box<dyn HtmlEventConverter>>) -> Box<dyn HtmlEventConverter>,
+) {
+    let mut guard = EVENT_CONVERTER.write().unwrap();
+    let prev = guard.take();
+    *guard = Some(f(prev));
+}
+
 #[inline]
 pub(crate) fn with_event_converter<F, R>(f: F) -> R
 where
@@ -63,31 +86,31 @@ where
     Data: for<'a> From<&'a PlatformEventData> + 'static,
 {
     /// Convert this handler into a platform event listener.
-    fn into_platform_listener(self) -> ::dioxus_core::ListenerCallback<PlatformEventData>;
+    fn into_platform_listener(self) -> ::dioxus_vdom::ListenerCallback<PlatformEventData>;
 }
 
 impl<Data, Function, Spawn, Marker> EventHandlerValue<Data, EventClosureMarker<Marker>> for Function
 where
     Data: for<'a> From<&'a PlatformEventData> + 'static,
-    Function: FnMut(::dioxus_core::Event<Data>) -> Spawn + 'static,
-    Spawn: ::dioxus_core::SpawnIfAsync<Marker> + 'static,
+    Function: FnMut(::dioxus_vdom::Event<Data>) -> Spawn + 'static,
+    Spawn: ::dioxus_vdom::SpawnIfAsync<Marker> + 'static,
 {
-    fn into_platform_listener(mut self) -> ::dioxus_core::ListenerCallback<PlatformEventData> {
-        ::dioxus_core::ListenerCallback::new(
-            move |event: ::dioxus_core::Event<PlatformEventData>| {
+    fn into_platform_listener(mut self) -> ::dioxus_vdom::ListenerCallback<PlatformEventData> {
+        ::dioxus_vdom::ListenerCallback::new(
+            move |event: ::dioxus_vdom::Event<PlatformEventData>| {
                 self(event.map(|data| Data::from(data)))
             },
         )
     }
 }
 
-impl<Data> EventHandlerValue<Data, EventListenerMarker> for ::dioxus_core::ListenerCallback<Data>
+impl<Data> EventHandlerValue<Data, EventListenerMarker> for ::dioxus_vdom::ListenerCallback<Data>
 where
     Data: for<'a> From<&'a PlatformEventData> + 'static,
 {
-    fn into_platform_listener(self) -> ::dioxus_core::ListenerCallback<PlatformEventData> {
-        ::dioxus_core::ListenerCallback::new(
-            move |event: ::dioxus_core::Event<PlatformEventData>| {
+    fn into_platform_listener(self) -> ::dioxus_vdom::ListenerCallback<PlatformEventData> {
+        ::dioxus_vdom::ListenerCallback::new(
+            move |event: ::dioxus_vdom::Event<PlatformEventData>| {
                 self.call(event.map(|data| Data::from(data)).into_any());
             },
         )
@@ -95,13 +118,13 @@ where
 }
 
 impl<Data> EventHandlerValue<Data, EventCallbackMarker>
-    for ::dioxus_core::Callback<::dioxus_core::Event<Data>>
+    for ::dioxus_vdom::Callback<::dioxus_vdom::Event<Data>>
 where
     Data: for<'a> From<&'a PlatformEventData> + 'static,
 {
-    fn into_platform_listener(self) -> ::dioxus_core::ListenerCallback<PlatformEventData> {
-        ::dioxus_core::ListenerCallback::new(
-            move |event: ::dioxus_core::Event<PlatformEventData>| {
+    fn into_platform_listener(self) -> ::dioxus_vdom::ListenerCallback<PlatformEventData> {
+        ::dioxus_vdom::ListenerCallback::new(
+            move |event: ::dioxus_vdom::Event<PlatformEventData>| {
                 self.call(event.map(|data| Data::from(data)));
             },
         )
@@ -111,13 +134,13 @@ where
 pub(crate) fn event_attribute<Data, Marker>(
     name: &'static str,
     event_handler: impl EventHandlerValue<Data, Marker>,
-) -> ::dioxus_core::Attribute
+) -> ::dioxus_vdom::Attribute
 where
     Data: for<'a> From<&'a PlatformEventData> + 'static,
 {
-    ::dioxus_core::Attribute::new(
+    ::dioxus_vdom::Attribute::new(
         name,
-        ::dioxus_core::AttributeValue::Listener(event_handler.into_platform_listener().erase()),
+        ::dioxus_vdom::AttributeValue::Listener(event_handler.into_platform_listener().erase()),
         None,
         false,
     )

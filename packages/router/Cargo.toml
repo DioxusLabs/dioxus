@@ -10,36 +10,34 @@ homepage = "https://dioxuslabs.com"
 keywords = ["dom", "ui", "gui", "react", "wasm"]
 
 [dependencies]
-dioxus-core = { workspace = true }
-dioxus-core-macro = { workspace = true }
+dioxus-vdom = { workspace = true }
+dioxus-vdom-macro = { workspace = true }
 dioxus-signals = { workspace = true }
 dioxus-hooks = { workspace = true }
 dioxus-html = { workspace = true, optional = true }
 dioxus-history = { workspace = true }
 dioxus-router-macro = { workspace = true }
-dioxus-fullstack-core = { workspace = true, optional = true }
 tracing = { workspace = true }
 percent-encoding = { workspace = true }
 url = { workspace = true }
-dioxus-cli-config = { workspace = true }
+dx-env = { workspace = true }
 rustversion = { workspace = true }
 
 [features]
 default = ["html"]
-streaming = ["dep:dioxus-fullstack-core"]
 wasm-split = []
 html = ["dep:dioxus-html"]
 
 [dev-dependencies]
 axum = { workspace = true, features = ["ws"] }
-dioxus = { workspace = true, features = ["router"] }
-dioxus-ssr = { workspace = true }
+dioxus = { path = "../dioxus", features = ["router"] }
+dioxus-ssr = { path = "../ssr", default-features = false }
 criterion = { workspace = true, features = ["async_tokio", "html_reports"] }
 ciborium = { workspace = true }
 base64 = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["full"] }
-dioxus-router = { workspace = true }
+dioxus-router = { path = "." }
 
 [package.metadata.docs.rs]
 cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
@@ -59,3 +57,6 @@ doc-scrape-examples = true
 name = "simple_router"
 path = "../../examples/06-routing/simple_router.rs"
 doc-scrape-examples = true
+
+[lints]
+workspace = true

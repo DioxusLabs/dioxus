@@ -1,6 +1,6 @@
 [package]
 name = "const-serialize-macro"
-version = "0.8.0-alpha.2"
+version.workspace = true
 authors = ["Evan Almloff"]
 edition = "2024"
 description = "A macro to derive const serialize"
@@ -16,3 +16,6 @@ proc-macro2 = { workspace = true }
 
 [lib]
 proc-macro = true
+
+[lints]
+workspace = true

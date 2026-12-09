@@ -162,20 +162,26 @@ fn get_asset_root() -> PathBuf {
             .join("Resources");
     }
 
-    // In linux bundles, the assets are placed in the lib/$product_name directory
+    // In Linux and BSD desktop bundles, the assets are placed in the lib/$product_name directory
     // bin/
     //   main
     // lib/
     //   $product_name/
     //     assets/
-    if cfg!(target_os = "linux") {
+    if cfg!(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd",
+    )) {
         if let Some(lib_dir) = cur_exe
             .parent()
             .and_then(|parent| parent.parent())
             .map(|root| root.join("lib"))
         {
             // Try the product name from the compile-time env var first
-            if let Some(product_name) = dioxus_cli_config::product_name() {
+            if let Some(product_name) = dx_env::product_name() {
                 let path = lib_dir.join(&product_name);
                 if path.exists() {
                     return path;
@@ -183,7 +189,7 @@ fn get_asset_root() -> PathBuf {
             }
 
             // Fall back to scanning lib/ for a directory containing an `assets/` subfolder.
-            // This handles debug builds where DIOXUS_PRODUCT_NAME isn't baked in.
+            // This handles debug builds where DX_PRODUCT_NAME isn't baked in.
             if let Ok(entries) = std::fs::read_dir(&lib_dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
@@ -255,7 +261,7 @@ pub(crate) fn to_java_load_asset(filepath: &str) -> Option<Vec<u8>> {
     // in debug mode, the asset might be under `/data/local/tmp/dx/` - attempt to read it from there if it exists
     #[cfg(debug_assertions)]
     {
-        let path = dioxus_cli_config::android_session_cache_dir().join(normalized);
+        let path = dx_env::android_session_cache_dir().join(normalized);
         if path.exists() {
             return std::fs::read(path).ok();
         }

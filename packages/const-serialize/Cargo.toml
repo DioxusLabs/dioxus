@@ -1,6 +1,6 @@
 [package]
 name = "const-serialize"
-version = "0.8.0-alpha.2"
+version.workspace = true
 authors = ["Evan Almloff"]
 edition = "2024"
 description = "A serialization framework that works in const contexts"
@@ -8,10 +8,10 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/dioxuslabs/dioxus"
 homepage = "https://dioxuslabs.com/learn/0.5/getting_started"
 keywords = ["const", "serialize"]
-rust-version = "1.85.0"
+rust-version = "1.96.1"
 
 [dependencies]
-dioxus-const-vec = { workspace = true }
+const-array-vec = { workspace = true }
 const-serialize-macro = { workspace = true }
 serde = { workspace = true, features = ["derive"], optional = true }
 
@@ -21,3 +21,6 @@ rand = { workspace = true }
 [features]
 test-big-endian = []
 serde = ["dep:serde"]
+
+[lints]
+workspace = true

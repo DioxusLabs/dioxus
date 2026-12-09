@@ -12,3 +12,6 @@ serde = { workspace = true }
 default = []
 server = ["dioxus/server"]
 desktop = ["dioxus/desktop"]
+
+[lints]
+workspace = true

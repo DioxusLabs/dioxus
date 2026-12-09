@@ -9,9 +9,9 @@ use crate::{
 };
 use crate::{element::DesktopElement, file_upload::DesktopFormData};
 use base64::prelude::BASE64_STANDARD;
-use dioxus_core::{RenderTargetId, Runtime, VirtualDom};
 use dioxus_hooks::to_owned;
 use dioxus_html::{FileData, FormValue, HtmlEvent, PlatformEventData, SerializedFileData};
+use dioxus_vdom::{RenderTargetId, Runtime, VirtualDom};
 use std::rc::Rc;
 use std::sync::{Arc, atomic::AtomicBool};
 use std::{cell::OnceCell, time::Duration};
@@ -218,13 +218,78 @@ impl WebviewEdits {
             _ => data.into_any(),
         };
 
-        let event = dioxus_core::Event::new(as_any, bubbles);
+        let event = dioxus_vdom::Event::new(as_any, bubbles);
         self.runtime
             .handle_event_for_target(self.target_id, &name, event.clone(), element);
 
         // Get the response from the event
         SynchronousEventResponse::new(!event.default_action_enabled())
     }
+}
+
+/// A custom protocol handler marked as `Send + Sync`, which wry requires since 0.56.
+///
+/// Our handlers hold `Rc`s and are not thread safe. Wry only calls them on the thread that created
+/// the webview, except on Android where they run on WebView worker threads. Wry used to hold a
+/// mutex around those calls and its removal of the handler, and since 0.56 no longer does, so
+/// `with` and `drop` take a lock of our own there.
+struct ProtocolHandler<F> {
+    handler: std::mem::ManuallyDrop<F>,
+    #[cfg(not(target_os = "android"))]
+    created_on: std::thread::ThreadId,
+}
+
+// SAFETY: upheld by the caller of `new`. `with` checks the calling thread, or locks on Android,
+// where `drop` locks too.
+unsafe impl<F> Send for ProtocolHandler<F> {}
+unsafe impl<F> Sync for ProtocolHandler<F> {}
+
+impl<F> ProtocolHandler<F> {
+    /// # Safety
+    ///
+    /// `handler` must only be handed to wry as a custom protocol handler, from the thread that
+    /// creates the webview, and never be called on another thread except through `with`.
+    unsafe fn new(handler: F) -> Self {
+        Self {
+            handler: std::mem::ManuallyDrop::new(handler),
+            #[cfg(not(target_os = "android"))]
+            created_on: std::thread::current().id(),
+        }
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&F) -> R) -> R {
+        #[cfg(not(target_os = "android"))]
+        assert_eq!(
+            self.created_on,
+            std::thread::current().id(),
+            "custom protocol handler called off the thread that created the webview"
+        );
+
+        #[cfg(target_os = "android")]
+        let _lock = android_handler_lock();
+
+        f(&self.handler)
+    }
+}
+
+impl<F> Drop for ProtocolHandler<F> {
+    fn drop(&mut self) {
+        // Wry drops the handler on the activity's thread or a WebView worker thread
+        #[cfg(target_os = "android")]
+        let _lock = android_handler_lock();
+
+        // SAFETY: the handler is not used again
+        unsafe { std::mem::ManuallyDrop::drop(&mut self.handler) }
+    }
+}
+
+/// Serializes calls to and drops of all protocol handlers.
+///
+/// Not `android_runtime_lock`: handlers take that themselves.
+#[cfg(target_os = "android")]
+fn android_handler_lock() -> std::sync::MutexGuard<'static, ()> {
+    static HANDLER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    HANDLER_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub(crate) struct WebviewInstance {
@@ -324,10 +389,7 @@ impl WebviewInstance {
             #[cfg(feature = "tokio_runtime")]
             let tokio_rt = tokio::runtime::Handle::current();
 
-            move |_id: WebViewId, request, responder: RequestAsyncResponder| {
-                #[cfg(feature = "tokio_runtime")]
-                let _guard = tokio_rt.enter();
-
+            let handler = move |request, responder: RequestAsyncResponder| {
                 protocol::desktop_handler(
                     request,
                     asset_handlers.clone(),
@@ -338,6 +400,15 @@ impl WebviewInstance {
                     &root_name,
                     headless,
                 )
+            };
+            // SAFETY: only moved into the protocol handler passed to wry below
+            let handler = unsafe { ProtocolHandler::new(handler) };
+
+            move |_id: WebViewId, request, responder: RequestAsyncResponder| {
+                #[cfg(feature = "tokio_runtime")]
+                let _guard = tokio_rt.enter();
+
+                handler.with(|handler| handler(request, responder))
             }
         };
 
@@ -452,14 +523,22 @@ impl WebviewInstance {
             webview = webview.with_background_color(color);
         }
 
+        #[cfg(target_os = "ios")]
+        if let Some(builder) = cfg.input_accessory_view_builder.take() {
+            use wry::WebViewBuilderExtIos;
+            webview = webview.with_input_accessory_view_builder(builder);
+        }
+
         for (name, handler) in cfg.protocols.drain(..) {
             #[cfg(feature = "tokio_runtime")]
             let tokio_rt = tokio::runtime::Handle::current();
 
+            // SAFETY: only moved into the protocol handler passed to wry below
+            let handler = unsafe { ProtocolHandler::new(handler) };
             webview = webview.with_custom_protocol(name, move |a, b| {
                 #[cfg(feature = "tokio_runtime")]
                 let _guard = tokio_rt.enter();
-                handler(a, b)
+                handler.with(|handler| handler(a, b))
             });
         }
 
@@ -467,10 +546,12 @@ impl WebviewInstance {
             #[cfg(feature = "tokio_runtime")]
             let tokio_rt = tokio::runtime::Handle::current();
 
+            // SAFETY: only moved into the protocol handler passed to wry below
+            let handler = unsafe { ProtocolHandler::new(handler) };
             webview = webview.with_asynchronous_custom_protocol(name, move |a, b, c| {
                 #[cfg(feature = "tokio_runtime")]
                 let _guard = tokio_rt.enter();
-                handler(a, b, c)
+                handler.with(|handler| handler(a, b, c))
             });
         }
 
@@ -656,7 +737,7 @@ impl PendingWebview {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dioxus_core::{Element, VNode};
+    use dioxus_vdom::{Element, VNode};
     use futures_util::FutureExt;
 
     fn empty_app() -> Element {
