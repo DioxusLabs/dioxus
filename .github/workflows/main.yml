@@ -9,11 +9,13 @@ on:
   push:
     branches:
       - main
+      - v0.7
 
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - main
+      - v0.7
 
 # workflow_dispatch:
 concurrency:
