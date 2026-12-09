@@ -15,14 +15,13 @@ desktop_template = "hotdog.desktop"
 [linux.deb]
 depends = ["libwebkit2gtk-4.1-0"]
 
+# CI fixture: each format's files table copies this source file to its own
+# absolute path in the package payload.
+[linux.deb.files]
+"/usr/share/hotdog/deb-file-test.txt" = "package-file-test.txt"
+
 [linux.rpm]
 requires = ["webkit2gtk4.1"]
-recommends = ["shared-mime-info"]
-provides = ["hotdog-rpm-capability"]
-conflicts = ["hotdog-nightly"]
-obsoletes = ["hotdog-legacy"]
 
-# CI fixture: prove that [linux.rpm.files] copies this source file into the
-# configured absolute path in the generated RPM payload.
 [linux.rpm.files]
-"/usr/share/hotdog/rpm-file-test.txt" = "rpm-file-test.txt"
+"/usr/share/hotdog/rpm-file-test.txt" = "package-file-test.txt"

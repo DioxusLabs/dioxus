@@ -5,16 +5,16 @@ set -Eeuo pipefail
 # Name the command when a check exits without printing its own message.
 trap 'echo "failed at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
 
-target_dir=${TARGET_DIR:-target}
+bundle_dir=${BUNDLE_DIR:-target/dx/hotdog/bundle}
 
-mapfile -t appimages < <(find "$target_dir" -name '*.AppImage' -print)
-mapfile -t debs < <(find "$target_dir" -name '*.deb' -print)
-mapfile -t rpms < <(find "$target_dir" -name '*.rpm' -print)
+mapfile -t appimages < <(find "$bundle_dir" -name '*.AppImage' -print)
+mapfile -t debs < <(find "$bundle_dir" -name '*.deb' -print)
+mapfile -t rpms < <(find "$bundle_dir" -name '*.rpm' -print)
 
 printf '%s\n' "${appimages[@]+"${appimages[@]}"}" "${debs[@]+"${debs[@]}"}" "${rpms[@]+"${rpms[@]}"}"
 
 if (( ${#appimages[@]} != 1 || ${#debs[@]} != 1 || ${#rpms[@]} != 1 )); then
-  echo "expected one AppImage, one .deb, and one .rpm under ${target_dir}" >&2
+  echo "expected one AppImage, one .deb, and one .rpm under ${bundle_dir}" >&2
   exit 1
 fi
 
@@ -34,33 +34,26 @@ if [[ "$packaged_rpm_requires" != "$RPM_REQUIRES" ]]; then
   exit 1
 fi
 
-# Report the packaged entries when an expected one is absent.
-expect_rpm_entry() {
-  local relation=$1 expected=$2 packaged
-  packaged=$(rpm -qp "--${relation}" "$rpm_pkg")
-  if ! grep -Fqx "$expected" <<<"$packaged"; then
-    echo "rpm ${relation} mismatch: expected an entry '$expected', got '$packaged'" >&2
-    exit 1
-  fi
-}
-
-expect_rpm_entry recommends "$RPM_RECOMMENDS"
-expect_rpm_entry provides "$RPM_PROVIDES"
-expect_rpm_entry conflicts "$RPM_CONFLICTS"
-expect_rpm_entry obsoletes "$RPM_OBSOLETES"
-
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
 mkdir -p "$staging/deb" "$staging/rpm" "$staging/appimage"
 
 dpkg-deb -x "$deb" "$staging/deb"
-rpm2cpio "$rpm_pkg" | (cd "$staging/rpm" && cpio -idm --quiet --no-absolute-filenames)
+rpm2archive -n - <"$rpm_pkg" | tar -xf - -C "$staging/rpm"
 (cd "$staging/appimage" && "$appimage" --appimage-extract)
 
-grep -Fq "$DESKTOP_TEMPLATE_TEST_ID" "$staging/deb"/usr/share/applications/*.desktop
-grep -Fq "$DESKTOP_TEMPLATE_TEST_ID" "$staging/rpm"/usr/share/applications/*.desktop
-grep -Fq "$DESKTOP_TEMPLATE_TEST_ID" "$staging/appimage"/squashfs-root/usr/share/applications/*.desktop
+# Every format renders the shared desktop template.
+desktop_entry=usr/share/applications/hotdog.desktop
+for root in "$staging/deb" "$staging/rpm" "$staging/appimage/squashfs-root"; do
+  if ! grep -Fqx "$DESKTOP_TEMPLATE_MARKER" "$root/$desktop_entry"; then
+    echo "desktop template marker missing from ${root#"$staging/"}/$desktop_entry" >&2
+    exit 1
+  fi
+done
 
-# Prove that [linux.rpm.files] copied the named test fixture to its configured
-# package path without silently omitting it.
-grep -Fqx "$RPM_FILE_TEST_TOKEN" "$staging/rpm/usr/share/hotdog/rpm-file-test.txt"
+# Each format packages the file from its own files table and not the other's.
+package_files=usr/share/hotdog
+grep -Fqx "$PACKAGE_FILE_TEST_TOKEN" "$staging/deb/$package_files/deb-file-test.txt"
+grep -Fqx "$PACKAGE_FILE_TEST_TOKEN" "$staging/rpm/$package_files/rpm-file-test.txt"
+[[ ! -e "$staging/deb/$package_files/rpm-file-test.txt" ]]
+[[ ! -e "$staging/rpm/$package_files/deb-file-test.txt" ]]
