@@ -753,7 +753,7 @@ pub fn create_wasm_jump_table(patch: &Path, cache: &HotpatchModuleCache) -> Resu
     // The ifunc_count will be passed to the dynamic loader so it can allocate the right amount of space
     // in the indirect function table when loading the patch.
     let name_to_ifunc_new = collect_func_ifuncs(&new);
-    let ifunc_count = name_to_ifunc_new.len() as u64;
+    let ifunc_count = ifunc_table_len(&new);
     let mut map = AddressMap::default();
     for (name, idx) in name_to_ifunc_new.iter() {
         // Find the corresponding ifunc in the old module by name
@@ -811,6 +811,34 @@ fn convert_func_to_ifunc_call(
     }));
 
     new.funcs.get_mut(func_id).kind = FunctionKind::Local(builder.local_func(locals));
+}
+
+/// The number of indirect function table slots the module's active element segments fill.
+///
+/// This can't be derived from `collect_func_ifuncs`: distinct functions may share a name (v0
+/// mangling has no hash suffix), so the name map undercounts and the loader would grow the table
+/// too little, failing instantiation with "table index is out of bounds".
+fn ifunc_table_len(m: &Module) -> u64 {
+    m.elements
+        .iter()
+        .filter_map(|el| {
+            let ElementKind::Active { offset, .. } = &el.kind else {
+                return None;
+            };
+            let offset = match offset {
+                ConstExpr::Value(walrus::ir::Value::I32(idx)) => *idx as u64,
+                ConstExpr::Value(walrus::ir::Value::I64(idx)) => *idx as u64,
+                ConstExpr::Global(_) => 0,
+                _ => return None,
+            };
+            let len = match &el.items {
+                ElementItems::Functions(ids) => ids.len(),
+                ElementItems::Expressions(_, exprs) => exprs.len(),
+            };
+            Some(offset + len as u64)
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 fn collect_func_ifuncs(m: &Module) -> HashMap<&str, i32> {
