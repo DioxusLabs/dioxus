@@ -374,6 +374,9 @@ jobs:
     name: "Playwright | ${{ matrix.name }}"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # The hot-patch harnesses are standalone workspaces resolved fresh; keep them on the 1.88 toolchain
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
     strategy:
       matrix:
         include:
