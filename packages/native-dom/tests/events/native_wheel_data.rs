@@ -3,7 +3,7 @@
 
 use blitz_dom::Document;
 use blitz_traits::events::{
-    BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource, UiEvent,
+    BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource, UiEvent, UiEventData,
 };
 use dioxus::prelude::*;
 use dioxus_native_dom::NativeWheelData;
@@ -37,8 +37,8 @@ fn an_onwheel_handler_reads_the_phase_and_source() {
             .synthetic_click_event_data(Default::default())
     };
     let coords = pointer.coords;
-    doc.handle_ui_event(UiEvent::PointerMove(pointer));
-    doc.handle_ui_event(UiEvent::Wheel(BlitzWheelEvent {
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::Wheel(BlitzWheelEvent {
         delta: BlitzWheelDelta::Pixels(0.0, -10.0),
         phase: BlitzWheelPhase::Started,
         source: BlitzWheelSource::Finger,
@@ -46,7 +46,7 @@ fn an_onwheel_handler_reads_the_phase_and_source() {
         buttons: Default::default(),
         mods: Default::default(),
         element: Default::default(),
-    }));
+    })));
     doc.poll(None);
 
     let base = doc.inner();

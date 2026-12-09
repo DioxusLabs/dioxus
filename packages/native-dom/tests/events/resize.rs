@@ -3,6 +3,7 @@
 use super::node;
 use blitz_dom::Document;
 use blitz_traits::shell::Viewport;
+use blitz_traits::time::Timestamp;
 use dioxus::prelude::*;
 
 fn app() -> Element {
@@ -35,7 +36,7 @@ fn reported(doc: &dioxus_native_dom::DioxusDocument) -> String {
 #[test]
 fn onresize_reports_initial_and_changed_sizes() {
     let mut doc = super::component(app);
-    doc.resolve_and_settle(0.0, None);
+    doc.resolve_and_settle(Timestamp::ZERO, None);
     assert_eq!(reported(&doc), "150x100 / 130x80");
 
     let viewport = doc.inner().viewport().clone();
@@ -45,6 +46,6 @@ fn onresize_reports_initial_and_changed_sizes() {
         viewport.hidpi_scale,
         viewport.color_scheme,
     ));
-    doc.resolve_and_settle(0.0, None);
+    doc.resolve_and_settle(Timestamp::ZERO, None);
     assert_eq!(reported(&doc), "300x100 / 280x80");
 }

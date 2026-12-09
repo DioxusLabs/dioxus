@@ -10,7 +10,7 @@ use blitz_paint::paint_scene;
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, Viewport},
 };
@@ -146,7 +146,7 @@ fn main() {
     // EVENT HANDLING
     // =============
 
-    let event = UiEvent::PointerDown(BlitzPointerEvent {
+    let event = UiEvent::untimed(UiEventData::PointerDown(BlitzPointerEvent {
         id: BlitzPointerId::mouse(),
         is_primary: true,
         coords: PointerCoords {
@@ -163,7 +163,7 @@ fn main() {
         details: PointerDetails::default(),
         element: Point::default(),
         active_pointers: Arc::new(AtomicRefCell::new(Vec::new())),
-    });
+    }));
     dioxus_doc.handle_ui_event(event);
 
     // Trigger a poll via your event loop (or wait for next frame)

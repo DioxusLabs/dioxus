@@ -657,7 +657,7 @@ mod tests {
         let vdom = VirtualDom::new(app).with_root_context(Rc::clone(&on));
         let mut doc = DioxusDocument::new(vdom, DocumentConfig::default());
         doc.initial_build();
-        doc.inner.borrow_mut().resolve(0.0);
+        doc.inner.borrow_mut().resolve_at_frame_time();
 
         for value in [true, false, true, false] {
             on.set(value);
