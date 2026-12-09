@@ -238,6 +238,7 @@ impl BundleContext<'_> {
             "merge_refs".to_string(),
             to_json_array(&wix_settings.merge_refs),
         );
+        escape_wix_template_data(&mut data);
         data.insert(
             "install_tree".to_string(),
             serde_json::Value::String(install_tree),
@@ -998,6 +999,23 @@ fn xml_attr_escape(input: &str) -> String {
         .replace('\'', "&apos;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+        // An XML parser turns literal whitespace in an attribute into spaces.
+        .replace('\t', "&#9;")
+        .replace('\n', "&#10;")
+        .replace('\r', "&#13;")
+}
+
+/// Escape the values a WiX template inserts into XML. Templates are rendered
+/// without escaping, so XML fragments must be added after this.
+fn escape_wix_template_data(data: &mut BTreeMap<String, JsonValue>) {
+    fn escape(value: &mut JsonValue) {
+        match value {
+            JsonValue::String(text) => *text = xml_attr_escape(text),
+            JsonValue::Array(items) => items.iter_mut().for_each(escape),
+            _ => {}
+        }
+    }
+    data.values_mut().for_each(escape);
 }
 
 /// Run a custom signing command. The `%1` placeholder in args is replaced
@@ -1451,7 +1469,10 @@ SectionEnd
 
 #[cfg(test)]
 mod tests {
-    use super::{StagedFile, WIX_TEMPLATE, render_template, render_wix_install_tree};
+    use super::{
+        StagedFile, WIX_TEMPLATE, escape_wix_template_data, render_template,
+        render_wix_install_tree,
+    };
     use crate::WixInstallScope;
     use crate::bundler::Arch;
     use serde_json::json;
@@ -1622,6 +1643,34 @@ mod tests {
             render_wix_install_tree(&[], WixInstallScope::PerUser, &Uuid::nil(), "Software")
                 .unwrap();
         assert_eq!(rendered, (String::new(), String::new()));
+    }
+
+    #[test]
+    fn wix_template_escapes_inserted_values() {
+        let mut data = wix_template_data("perUser", true, "ProgramFiles64Folder");
+        data.insert("publisher".into(), "Dioxus & <Labs>".into());
+        data.insert("component_refs".into(), json!(["Extra\"Component"]));
+        escape_wix_template_data(&mut data);
+        data.insert("install_tree".into(), "\n<Directory Id=\"Kept\" />".into());
+        let rendered = render_template(WIX_TEMPLATE, &data).unwrap();
+
+        assert!(rendered.contains("Manufacturer=\"Dioxus &amp; &lt;Labs&gt;\""));
+        assert!(!rendered.contains("Dioxus & <Labs>"));
+        assert!(rendered.contains("<ComponentRef Id=\"Extra&quot;Component\""));
+        assert!(rendered.contains("<Directory Id=\"Kept\" />"));
+    }
+
+    #[test]
+    fn wix_install_tree_keeps_line_breaks_in_the_registry_key() {
+        let (install_tree, _) = render_wix_install_tree(
+            &nested_staged_files(),
+            WixInstallScope::PerUser,
+            &Uuid::nil(),
+            "Software\\Dioxus\nLabs",
+        )
+        .unwrap();
+
+        assert!(install_tree.contains("Key=\"Software\\Dioxus&#10;Labs\""));
     }
 
     fn wix_template_data(
