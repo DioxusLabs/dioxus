@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Inspect the package metadata and payload produced by the Linux bundle smoke test.
-set -euo pipefail
+set -Eeuo pipefail
+
+# Name the command when a check exits without printing its own message.
+trap 'echo "failed at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
 
 target_dir=${TARGET_DIR:-target}
 
