@@ -218,7 +218,7 @@ anyrender_vello_gpu = { version = "0.13.0" }
 anyrender_skia = { version = "0.14.0" }
 wgpu_context = { version = "0.11.0" }
 wgpu = { version = "30.0.1" }
-vello = "0.12"
+vello = "0.12.1"
 winit = { version = "=0.31.0-beta.5" }
 atomic_refcell = "0.1.13"
 
