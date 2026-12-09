@@ -16,6 +16,7 @@ members = [
     "packages/router-macro",
     "packages/extension",
     "packages/router",
+    "packages/timers",
     "packages/html",
     "packages/html-internal-macro",
     "packages/hooks",
@@ -122,6 +123,10 @@ exclude = ["packages/stores/tests/visibility-helper"]
 [workspace.package]
 version = "0.8.0-alpha.4"
 
+[workspace.lints.clippy]
+# Don't force nested `if`/`if let` into let chains.
+collapsible_if = "allow"
+
 # dependencies that are shared across packages
 [workspace.dependencies]
 dioxus = { path = "packages/dioxus", version = "=0.8.0-alpha.4" }
@@ -133,6 +138,7 @@ dioxus-vdom-macro = { path = "packages/vdom-macro", version = "=0.8.0-alpha.4" }
 dioxus-config-macro = { path = "packages/config-macro", version = "=0.8.0-alpha.4" }
 dioxus-router = { path = "packages/router", version = "=0.8.0-alpha.4" }
 dioxus-router-macro = { path = "packages/router-macro", version = "=0.8.0-alpha.4" }
+dioxus-timers = { path = "packages/timers", version = "=0.8.0-alpha.4" }
 dioxus-document = { path = "packages/document", version = "=0.8.0-alpha.4", default-features = false }
 dioxus-history = { path = "packages/history", version = "=0.8.0-alpha.4", default-features = false }
 dioxus-html = { path = "packages/html", version = "=0.8.0-alpha.4", default-features = false }
@@ -454,7 +460,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/DioxusLabs/dioxus/"
 documentation = "https://dioxuslabs.com"
 keywords = ["dom", "ui", "gui", "react", "wasm"]
-rust-version = "1.85.0"
+rust-version = "1.96.1"
 publish = false
 version = "0.7.5"
 
@@ -1130,3 +1136,6 @@ doc-scrape-examples = true
 [[example]]
 name = "__scrape_example_list"
 path = "examples/scripts/scrape_examples.rs"
+
+[lints]
+workspace = true

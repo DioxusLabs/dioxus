@@ -136,7 +136,7 @@ fn dynamic_attr_override_restores_static_attr() {
     }
 
     fn app() -> Element {
-        let attrs = if generation() % 2 == 0 {
+        let attrs = if generation().is_multiple_of(2) {
             vec![attr("class", "active")]
         } else {
             vec![]
@@ -170,7 +170,7 @@ fn dynamic_attr_override_restores_raw_static_attr() {
     }
 
     fn app() -> Element {
-        let attrs = if generation() % 2 == 0 {
+        let attrs = if generation().is_multiple_of(2) {
             vec![attr("as", "script")]
         } else {
             vec![]
@@ -205,7 +205,7 @@ fn dynamic_attr_override_restores_aliased_static_attr() {
     }
 
     fn app() -> Element {
-        let attrs = if generation() % 2 == 0 {
+        let attrs = if generation().is_multiple_of(2) {
             vec![attr("http-equiv", "refresh")]
         } else {
             vec![]
@@ -236,7 +236,7 @@ fn dynamic_attr_override_restores_aliased_static_attr() {
 #[test]
 fn dynamic_attr_none_removes_static_attr() {
     fn app() -> Element {
-        let attrs = if generation() % 2 == 0 {
+        let attrs = if generation().is_multiple_of(2) {
             vec![Attribute::new("class", AttributeValue::None, None, false)]
         } else {
             vec![]

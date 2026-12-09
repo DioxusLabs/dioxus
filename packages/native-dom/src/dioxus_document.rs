@@ -9,7 +9,7 @@ use crate::mutation_writer::DioxusState;
 use crate::qual_name;
 use blitz_dom::{
     Attribute, BaseDocument, DocGuard, DocGuardMut, Document, DocumentConfig, EventDriver,
-    EventHandler, Node,
+    EventHandler, Node, ns,
 };
 use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
 use dioxus_html::{PlatformEventData, set_event_converter};
@@ -107,23 +107,23 @@ impl DioxusDocument {
 
         // Create the html element
         let mut mutr = doc.mutate();
-        let html_element_id = mutr.create_element(qual_name("html", None), vec![]);
+        let html_element_id = mutr.create_element(qual_name("html", ns!(html)), vec![]);
         mutr.append_children(mutr.doc.root_node().id, &[html_element_id]);
 
         // Create the body element
-        let head_element_id = mutr.create_element(qual_name("head", None), vec![]);
+        let head_element_id = mutr.create_element(qual_name("head", ns!(html)), vec![]);
         mutr.append_children(html_element_id, &[head_element_id]);
 
         // Create the body element
-        let body_element_id = mutr.create_element(qual_name("body", None), vec![]);
+        let body_element_id = mutr.create_element(qual_name("body", ns!(html)), vec![]);
         mutr.append_children(html_element_id, &[body_element_id]);
 
         // Create another virtual element to hold the root <div id="main"></div> under the html element
         let main_attr = blitz_dom::Attribute {
-            name: qual_name("id", None),
+            name: qual_name("id", ns!()),
             value: "main".to_string(),
         };
-        let main_element_id = mutr.create_element(qual_name("main", None), vec![main_attr]);
+        let main_element_id = mutr.create_element(qual_name("main", ns!(html)), vec![main_attr]);
         mutr.append_children(body_element_id, &[main_element_id]);
 
         drop(mutr);
@@ -165,12 +165,12 @@ impl DioxusDocument {
         let attributes = attributes
             .iter()
             .map(|(name, value)| Attribute {
-                name: qual_name(name, None),
+                name: qual_name(name, ns!()),
                 value: value.clone(),
             })
             .collect();
 
-        let new_elem_id = mutr.create_element(qual_name(name, None), attributes);
+        let new_elem_id = mutr.create_element(qual_name(name, ns!(html)), attributes);
         mutr.append_children(self.head_element_id, &[new_elem_id]);
         if let Some(contents) = contents {
             let text_node_id = mutr.create_text_node(contents);
