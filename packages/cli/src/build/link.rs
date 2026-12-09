@@ -1440,6 +1440,36 @@ fn cached_archive_has_contents(path: &Path) -> bool {
     path.metadata().is_ok_and(|m| m.len() > 0)
 }
 
+fn linker_flavor_for_triple(triple: &target_lexicon::Triple) -> LinkerFlavor {
+    match triple.environment {
+        target_lexicon::Environment::Gnu
+        | target_lexicon::Environment::Gnuabi64
+        | target_lexicon::Environment::Gnueabi
+        | target_lexicon::Environment::Gnueabihf
+        | target_lexicon::Environment::GnuLlvm => LinkerFlavor::Gnu,
+        target_lexicon::Environment::Musl => LinkerFlavor::Gnu,
+        target_lexicon::Environment::Android => LinkerFlavor::Gnu,
+        target_lexicon::Environment::Msvc => LinkerFlavor::Msvc,
+        target_lexicon::Environment::Macabi => LinkerFlavor::Darwin,
+        _ => match triple.operating_system {
+            OperatingSystem::Darwin(_) => LinkerFlavor::Darwin,
+            OperatingSystem::IOS(_) => LinkerFlavor::Darwin,
+            OperatingSystem::MacOSX(_) => LinkerFlavor::Darwin,
+            OperatingSystem::Linux
+            | OperatingSystem::Freebsd
+            | OperatingSystem::Netbsd
+            | OperatingSystem::Openbsd
+            | OperatingSystem::Dragonfly => LinkerFlavor::Gnu,
+            OperatingSystem::Windows => LinkerFlavor::Msvc,
+            _ => match triple.architecture {
+                target_lexicon::Architecture::Wasm32 => LinkerFlavor::WasmLld,
+                target_lexicon::Architecture::Wasm64 => LinkerFlavor::WasmLld,
+                _ => LinkerFlavor::Unsupported,
+            },
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1512,35 +1542,5 @@ mod tests {
                 "expected Gnu linker flavor for {triple}"
             );
         }
-    }
-}
-
-fn linker_flavor_for_triple(triple: &target_lexicon::Triple) -> LinkerFlavor {
-    match triple.environment {
-        target_lexicon::Environment::Gnu
-        | target_lexicon::Environment::Gnuabi64
-        | target_lexicon::Environment::Gnueabi
-        | target_lexicon::Environment::Gnueabihf
-        | target_lexicon::Environment::GnuLlvm => LinkerFlavor::Gnu,
-        target_lexicon::Environment::Musl => LinkerFlavor::Gnu,
-        target_lexicon::Environment::Android => LinkerFlavor::Gnu,
-        target_lexicon::Environment::Msvc => LinkerFlavor::Msvc,
-        target_lexicon::Environment::Macabi => LinkerFlavor::Darwin,
-        _ => match triple.operating_system {
-            OperatingSystem::Darwin(_) => LinkerFlavor::Darwin,
-            OperatingSystem::IOS(_) => LinkerFlavor::Darwin,
-            OperatingSystem::MacOSX(_) => LinkerFlavor::Darwin,
-            OperatingSystem::Linux
-            | OperatingSystem::Freebsd
-            | OperatingSystem::Netbsd
-            | OperatingSystem::Openbsd
-            | OperatingSystem::Dragonfly => LinkerFlavor::Gnu,
-            OperatingSystem::Windows => LinkerFlavor::Msvc,
-            _ => match triple.architecture {
-                target_lexicon::Architecture::Wasm32 => LinkerFlavor::WasmLld,
-                target_lexicon::Architecture::Wasm64 => LinkerFlavor::WasmLld,
-                _ => LinkerFlavor::Unsupported,
-            },
-        },
     }
 }
