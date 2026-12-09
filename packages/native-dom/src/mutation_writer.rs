@@ -1,8 +1,10 @@
 //! Integration between Dioxus and Blitz
-use crate::{NodeId, qual_name, trace, write_once_attr::WriteOnceAttr};
-use blitz_dom::{BaseDocument, Document, DocumentMutator, Widget};
+use crate::{
+    NodeId, mutation_buffer::MutationBuffer, qual_name, trace, write_once_attr::WriteOnceAttr,
+};
+use blitz_dom::{BaseDocument, Document, DocumentMutator, Namespace, Widget, ns};
 use blitz_traits::events::DomEventKind;
-use dioxus_core::{AttributeValue, ElementId, WriteMutations};
+use dioxus_vdom::{BorrowedAttributeValue, ElementId, WriteMutations};
 use std::str::FromStr as _;
 
 pub(crate) trait RealDom {
@@ -31,7 +33,7 @@ pub(crate) trait RealDom {
         node: Self::NodeId,
         name: &str,
         ns: Option<&str>,
-        value: &AttributeValue,
+        value: BorrowedAttributeValue<'_>,
     );
 
     fn set_text(&mut self, node: Self::NodeId, value: &str);
@@ -197,7 +199,7 @@ impl<R: RealDom> WriteMutations for StackWriter<'_, R> {
         self.backend.insert_before(anchor, &nodes);
     }
 
-    fn set_attribute(&mut self, name: &str, ns: Option<&str>, value: &AttributeValue) {
+    fn set_attribute(&mut self, name: &str, ns: Option<&str>, value: BorrowedAttributeValue<'_>) {
         let node = self.state.top().node;
         self.backend.set_attribute(node, name, ns, value);
     }
@@ -241,6 +243,8 @@ pub struct DioxusState {
     pub(crate) event_handler_counts: [u32; 64],
     /// Mounted events queued as elements are mounted
     pub(crate) queued_mounted_events: Vec<ElementId>,
+    /// Mutations written by the VirtualDom which have not yet been applied to the document
+    pub(crate) buffered_mutations: MutationBuffer,
 }
 
 impl DioxusState {
@@ -250,6 +254,7 @@ impl DioxusState {
             stack: StackState::new(root_id),
             event_handler_counts: [0; 64],
             queued_mounted_events: Vec::new(),
+            buffered_mutations: MutationBuffer::default(),
         }
     }
 
@@ -263,22 +268,24 @@ impl DioxusState {
         self.stack.element_to_node(element_id)
     }
 
-    /// Build a writer that applies dioxus mutations to `doc`, driving the blitz
-    /// backend from the local stack machine.
-    pub(crate) fn writer<'a>(&'a mut self, doc: &'a mut BaseDocument) -> MutationWriter<'a> {
+    /// Apply the buffered dioxus mutations to `doc`, driving the blitz backend
+    /// from the local stack machine.
+    pub(crate) fn apply_buffered_mutations(&mut self, doc: &mut BaseDocument) {
         let Self {
             stack,
             event_handler_counts,
             queued_mounted_events,
+            buffered_mutations,
         } = self;
-        StackWriter::new(
+        let mut writer: MutationWriter<'_> = StackWriter::new(
             stack,
             BlitzBackend {
                 docm: doc.mutate(),
                 event_handler_counts,
                 queued_mounted_events,
             },
-        )
+        );
+        buffered_mutations.replay(&mut writer);
     }
 }
 
@@ -303,7 +310,10 @@ impl RealDom for BlitzBackend<'_> {
 
     fn create_element(&mut self, tag: &str, ns: Option<&str>) -> NodeId {
         trace!("create_element tag:{tag} ns:{ns:?}");
-        self.docm.create_element(qual_name(tag, ns), Vec::new())
+        self.docm.create_element(
+            qual_name(tag, ns.map(Namespace::from).unwrap_or(ns!(html))),
+            Vec::new(),
+        )
     }
 
     fn create_text(&mut self, value: &str) -> NodeId {
@@ -352,7 +362,7 @@ impl RealDom for BlitzBackend<'_> {
         node: NodeId,
         name: &str,
         ns: Option<&str>,
-        value: &AttributeValue,
+        value: BorrowedAttributeValue<'_>,
     ) {
         self.set_attribute_impl(node, name, ns, value);
     }
@@ -371,21 +381,28 @@ impl RealDom for BlitzBackend<'_> {
 
         // We're going to actually set the listener here as a placeholder - in JS this would also be a placeholder
         // we might actually just want to attach the attribute to the root element (delegation)
-        let value = AttributeValue::Text("<rust func>".into());
-        self.set_attribute_impl(node, name, None, &value);
+        let value = BorrowedAttributeValue::Text("<rust func>");
+        self.set_attribute_impl(node, name, None, value);
 
         // Also set the data-dioxus-id attribute so we can find the element later
-        let value = AttributeValue::Text(element_id.raw().to_string());
-        self.set_attribute_impl(node, "data-dioxus-id", None, &value);
+        let value = element_id.raw().to_string();
+        let value = BorrowedAttributeValue::Text(&value);
+        self.set_attribute_impl(node, "data-dioxus-id", None, value);
 
         if let Ok(kind) = DomEventKind::from_str(name) {
+            if kind == DomEventKind::Resize {
+                self.docm.doc.observe_resize(node);
+            }
             let idx = kind.discriminant() as usize;
             self.event_handler_counts[idx] += 1;
         }
     }
 
-    fn remove_event_listener(&mut self, _node: NodeId, _element_id: ElementId, name: &str) {
+    fn remove_event_listener(&mut self, node: NodeId, _element_id: ElementId, name: &str) {
         if let Ok(kind) = DomEventKind::from_str(name) {
+            if kind == DomEventKind::Resize {
+                self.docm.doc.unobserve_resize(node);
+            }
             let idx = kind.discriminant() as usize;
             self.event_handler_counts[idx] -= 1;
         }
@@ -398,23 +415,23 @@ impl BlitzBackend<'_> {
         node_id: NodeId,
         local_name: &str,
         ns: Option<&str>,
-        value: &AttributeValue,
+        value: BorrowedAttributeValue<'_>,
     ) {
-        fn is_falsy(val: &AttributeValue) -> bool {
+        fn is_falsy(val: BorrowedAttributeValue<'_>) -> bool {
             match val {
-                AttributeValue::None => true,
-                AttributeValue::Text(val) => val == "false",
-                AttributeValue::Bool(val) => !val,
-                AttributeValue::Int(val) => *val == 0,
-                AttributeValue::Float(val) => *val == 0.0,
-                _ => false,
+                BorrowedAttributeValue::None => true,
+                BorrowedAttributeValue::Text(val) => val == "false",
+                BorrowedAttributeValue::Bool(val) => !val,
+                BorrowedAttributeValue::Int(val) => val == 0,
+                BorrowedAttributeValue::Float(val) => val == 0.0,
+                BorrowedAttributeValue::Any(_) => false,
             }
         }
 
         // Set/unset subdocument for <web-view __webview_document>
         if local_name == "__webview_document" {
             match value {
-                AttributeValue::Any(value) => {
+                BorrowedAttributeValue::Any(value) => {
                     if let Some(value) = value
                         .as_any()
                         .downcast_ref::<WriteOnceAttr<Box<dyn Document>>>()
@@ -435,7 +452,7 @@ impl BlitzBackend<'_> {
             let element_name = self.docm.element_name(node_id).unwrap();
             if element_name.local.as_str() == "object" {
                 match value {
-                    AttributeValue::Any(value) => {
+                    BorrowedAttributeValue::Any(value) => {
                         if let Some(value) = value
                             .as_any()
                             .downcast_ref::<WriteOnceAttr<Box<dyn Widget>>>()
@@ -451,25 +468,25 @@ impl BlitzBackend<'_> {
 
         let falsy = is_falsy(value);
         match value {
-            AttributeValue::None => {
+            BorrowedAttributeValue::None => {
                 set_attribute_inner(&mut self.docm, local_name, ns, None, falsy, node_id)
             }
-            AttributeValue::Text(value) => {
+            BorrowedAttributeValue::Text(value) => {
                 set_attribute_inner(&mut self.docm, local_name, ns, Some(value), falsy, node_id)
             }
-            AttributeValue::Float(value) => {
+            BorrowedAttributeValue::Float(value) => {
                 let value = value.to_string();
                 set_attribute_inner(&mut self.docm, local_name, ns, Some(&value), falsy, node_id);
             }
-            AttributeValue::Int(value) => {
+            BorrowedAttributeValue::Int(value) => {
                 let value = value.to_string();
                 set_attribute_inner(&mut self.docm, local_name, ns, Some(&value), falsy, node_id);
             }
-            AttributeValue::Bool(value) => {
+            BorrowedAttributeValue::Bool(value) => {
                 let value = value.to_string();
                 set_attribute_inner(&mut self.docm, local_name, ns, Some(&value), falsy, node_id);
             }
-            _ => {
+            BorrowedAttributeValue::Any(_) => {
                 // FIXME: support all attribute types
             }
         };
@@ -496,7 +513,7 @@ fn set_attribute_inner(
         return;
     }
 
-    let name = qual_name(local_name, Some(ns.unwrap_or("")));
+    let name = qual_name(local_name, ns.map(Namespace::from).unwrap_or(ns!()));
 
     // FIXME: more principled handling of special case attributes
     match value {
@@ -554,8 +571,11 @@ fn is_bool_attr(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::{DioxusDocument, DocumentConfig};
+    use blitz_dom::Document as _;
     use blitz_dom::LocalName;
     use dioxus::prelude::*;
+    use dioxus_vdom::ScopeId;
+    use std::{cell::Cell, rc::Rc};
 
     fn build(app: fn() -> Element) -> DioxusDocument {
         let mut doc = DioxusDocument::new(VirtualDom::new(app), DocumentConfig::default());
@@ -622,5 +642,31 @@ mod tests {
 
         // Non-boolean attributes keep their falsy-looking value.
         assert_eq!(attr(&doc, "#off", "title").as_deref(), Some("false"));
+    }
+
+    #[test]
+    fn boolean_attributes_follow_their_value_after_mount() {
+        fn app() -> Element {
+            let on = consume_context::<Rc<Cell<bool>>>().get();
+            rsx! {
+                input { id: "input", r#type: "checkbox", disabled: on, checked: on }
+            }
+        }
+
+        let on: Rc<Cell<bool>> = Rc::new(Cell::new(true));
+        let vdom = VirtualDom::new(app).with_root_context(Rc::clone(&on));
+        let mut doc = DioxusDocument::new(vdom, DocumentConfig::default());
+        doc.initial_build();
+        doc.inner.borrow_mut().resolve(0.0);
+
+        for value in [true, false, true, false] {
+            on.set(value);
+            doc.vdom.mark_dirty(ScopeId::APP);
+            doc.poll(None);
+
+            let expected = value.then_some("true");
+            assert_eq!(attr(&doc, "#input", "disabled").as_deref(), expected);
+            assert_eq!(attr(&doc, "#input", "checked").as_deref(), expected);
+        }
     }
 }

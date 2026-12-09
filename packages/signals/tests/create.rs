@@ -1,8 +1,8 @@
 #![allow(unused, non_upper_case_globals, non_snake_case)]
 
-use dioxus::prelude::*;
-use dioxus_core::{ElementId, Mutation, NoOpMutations, generation};
+use dioxus_core::prelude::*;
 use dioxus_signals::*;
+use dioxus_vdom::{ElementId, Mutation, NoOpMutations, generation};
 
 #[test]
 fn create_signals_global() {
@@ -83,7 +83,7 @@ fn drop_signals() {
     let mut dom = VirtualDom::new(|| {
         let generation = generation();
 
-        let count = if generation % 2 == 0 { 10 } else { 0 };
+        let count = if generation.is_multiple_of(2) { 10 } else { 0 };
         rsx! {
             for _ in 0..count {
                 Child {}

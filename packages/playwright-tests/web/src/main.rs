@@ -61,6 +61,7 @@ fn app() -> Element {
         div { class: "eval-result", "{eval_result}" }
         PreventDefault {}
         OnMounted {}
+        PointerCapture {}
         WebSysClosure {}
         DocumentElements {}
         MergeStyles {}
@@ -98,6 +99,40 @@ fn OnMounted() -> Element {
     }
 }
 
+#[component]
+fn PointerCapture() -> Element {
+    let mut mounted = use_signal(|| None::<std::rc::Rc<MountedData>>);
+    let mut status = use_signal(|| "ready");
+    rsx! {
+        div {
+            id: "pointer-capture",
+            onmounted: move |event| mounted.set(Some(event.data())),
+            onpointerdown: move |event| async move {
+                let element = mounted().unwrap();
+                element.set_pointer_capture(event.pointer_id()).await.unwrap();
+                status.set("captured");
+            },
+            onpointermove: move |event| async move {
+                if status() == "captured" {
+                    let element = mounted().unwrap();
+                    element.release_pointer_capture(event.pointer_id()).await.unwrap();
+                    status.set("released");
+                }
+            },
+            "{status}"
+        }
+        div {
+            id: "pointer-capture-outside",
+            onpointermove: move |_| {
+                if status() == "released" {
+                    status.set("outside");
+                }
+            },
+            "Outside the capture target"
+        }
+    }
+}
+
 // This component tests attaching an event listener to the document with a web-sys closure
 // and effect
 #[component]
@@ -115,7 +150,7 @@ fn WebSysClosure() -> Element {
 
         // Make sure passing the runtime into the closure works
         let callback = Callback::new(|_| {
-            assert!(!dioxus::dioxus_core::Runtime::current().vdom_is_rendering());
+            assert!(!dioxus::dioxus_vdom::Runtime::current().vdom_is_rendering());
             *TRIGGERED.write() = true;
         });
         let closure: Closure<dyn Fn()> = Closure::new({
@@ -221,10 +256,6 @@ fn SelectMultiple() -> Element {
 }
 
 fn main() {
-    tracing_wasm::set_as_global_default_with_config(
-        tracing_wasm::WASMLayerConfigBuilder::default()
-            .set_max_level(tracing::Level::TRACE)
-            .build(),
-    );
+    dioxus::logger::init(tracing::Level::TRACE).expect("failed to initialize logger");
     dioxus::launch(app);
 }

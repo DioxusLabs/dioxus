@@ -17,3 +17,6 @@ btleplug = "0.11.8"
 default = ["desktop"]
 desktop = ["dioxus/desktop"]
 native = ["dioxus/native"]
+
+[lints]
+workspace = true

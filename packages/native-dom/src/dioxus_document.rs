@@ -1,18 +1,19 @@
 //! Integration between Dioxus and Blitz
 use crate::NodeId;
 use crate::events::{
-    BlitzKeyboardData, NativeConverter, NativeFocusData, NativeFormData, NativePointerData,
-    NativeScrollData, NativeTouchData, NativeWheelData, NodeHandle,
+    BlitzKeyboardData, NativeConverter, NativeDragData, NativeFocusData, NativeFormData,
+    NativePointerData, NativeResizeData, NativeScrollData, NativeTouchData, NativeWheelData,
+    NodeHandle,
 };
 use crate::mutation_writer::DioxusState;
 use crate::qual_name;
 use blitz_dom::{
-    Attribute, BaseDocument, DEFAULT_CSS, DocGuard, DocGuardMut, Document, DocumentConfig,
-    EventDriver, EventHandler, Node,
+    Attribute, BaseDocument, DocGuard, DocGuardMut, Document, DocumentConfig, EventDriver,
+    EventHandler, Node, ns,
 };
 use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
-use dioxus_core::{ElementId, Event, VirtualDom};
 use dioxus_html::{PlatformEventData, set_event_converter};
+use dioxus_vdom::{ElementId, Event, VirtualDom};
 use futures_util::task::noop_waker;
 use std::cell::RefCell;
 use std::future::Future;
@@ -36,7 +37,7 @@ fn get_dioxus_id(node: &Node) -> Option<ElementId> {
         .map(ElementId::from_raw)
 }
 
-/// Integrates [`BaseDocument`] from  [`blitz-dom`](blitz_dom)  with [`VirtualDom`] from [`dioxus-core`](dioxus_core)
+/// Integrates [`BaseDocument`] from  [`blitz-dom`](blitz_dom)  with [`VirtualDom`] from [`dioxus-vdom`](dioxus_vdom)
 ///
 /// ### Example
 ///
@@ -92,9 +93,6 @@ impl DioxusDocument {
         );
         let mut doc = BaseDocument::new(config);
 
-        // Include default stylesheet
-        doc.add_user_agent_stylesheet(DEFAULT_CSS);
-
         // Create some minimal HTML to render the app into.
         // HTML is equivalent to:
         //
@@ -109,23 +107,23 @@ impl DioxusDocument {
 
         // Create the html element
         let mut mutr = doc.mutate();
-        let html_element_id = mutr.create_element(qual_name("html", None), vec![]);
+        let html_element_id = mutr.create_element(qual_name("html", ns!(html)), vec![]);
         mutr.append_children(mutr.doc.root_node().id, &[html_element_id]);
 
         // Create the body element
-        let head_element_id = mutr.create_element(qual_name("head", None), vec![]);
+        let head_element_id = mutr.create_element(qual_name("head", ns!(html)), vec![]);
         mutr.append_children(html_element_id, &[head_element_id]);
 
         // Create the body element
-        let body_element_id = mutr.create_element(qual_name("body", None), vec![]);
+        let body_element_id = mutr.create_element(qual_name("body", ns!(html)), vec![]);
         mutr.append_children(html_element_id, &[body_element_id]);
 
         // Create another virtual element to hold the root <div id="main"></div> under the html element
         let main_attr = blitz_dom::Attribute {
-            name: qual_name("id", None),
+            name: qual_name("id", ns!()),
             value: "main".to_string(),
         };
-        let main_element_id = mutr.create_element(qual_name("main", None), vec![main_attr]);
+        let main_element_id = mutr.create_element(qual_name("main", ns!(html)), vec![main_attr]);
         mutr.append_children(body_element_id, &[main_element_id]);
 
         drop(mutr);
@@ -144,11 +142,11 @@ impl DioxusDocument {
 
     /// Run an initial build of the Dioxus vdom
     pub fn initial_build(&mut self) {
-        let mut inner = self.inner.borrow_mut();
-        let mut writer = self.vdom_state.writer(&mut inner);
-        self.vdom.rebuild(&mut writer);
-        drop(writer);
-        drop(inner);
+        // Mutations are buffered and only applied once the vdom has finished running. This means
+        // that the document is not borrowed while user code (which may access it) is running.
+        self.vdom.rebuild(&mut self.vdom_state.buffered_mutations);
+        self.vdom_state
+            .apply_buffered_mutations(&mut self.inner.borrow_mut());
         self.flush_queued_mounted_events();
     }
 
@@ -167,12 +165,12 @@ impl DioxusDocument {
         let attributes = attributes
             .iter()
             .map(|(name, value)| Attribute {
-                name: qual_name(name, None),
+                name: qual_name(name, ns!()),
                 value: value.clone(),
             })
             .collect();
 
-        let new_elem_id = mutr.create_element(qual_name(name, None), attributes);
+        let new_elem_id = mutr.create_element(qual_name(name, ns!(html)), attributes);
         mutr.append_children(self.head_element_id, &[new_elem_id]);
         if let Some(contents) = contents {
             let text_node_id = mutr.create_text_node(contents);
@@ -183,7 +181,11 @@ impl DioxusDocument {
     pub(crate) fn flush_queued_mounted_events(&mut self) {
         let mut queued_mounted_events = mem::take(&mut self.vdom_state.queued_mounted_events);
         for element_id in queued_mounted_events.drain(..) {
-            let node_id = self.vdom_state.element_to_node_id(element_id);
+            // The element may have been removed again since its mounted event was queued (in the
+            // same render), which unmaps its `ElementId`.
+            let Some(node_id) = self.vdom_state.try_element_to_node_id(element_id) else {
+                continue;
+            };
 
             if self.inner.borrow().get_node(node_id).is_some() {
                 let event = Event::new(
@@ -228,6 +230,10 @@ impl Document for DioxusDocument {
         // their own (e.g. JavaScript timers)
         let subdoc_changes = self.inner.borrow_mut().poll_subdocuments(Some(&waker));
 
+        // Dispatch events queued on the document since it was last driven, before running
+        // the vdom so that it picks up any work their handlers schedule.
+        self.flush_pending_dom_events();
+
         {
             let fut = self.vdom.wait_for_work();
             let mut pinned_fut = pin!(fut);
@@ -239,12 +245,20 @@ impl Document for DioxusDocument {
             }
         }
 
-        let mut inner = self.inner.borrow_mut();
-        let mut writer = self.vdom_state.writer(&mut inner);
-        self.vdom.render_immediate(&mut writer);
-        drop(writer);
-        drop(inner);
+        // Mutations are buffered and only applied once the vdom has finished running. This means
+        // that the document is not borrowed while user code (which may access it) is running.
+        self.vdom
+            .render_immediate(&mut self.vdom_state.buffered_mutations);
+        self.vdom_state
+            .apply_buffered_mutations(&mut self.inner.borrow_mut());
         self.flush_queued_mounted_events();
+
+        // Applying mutations and running mounted handlers can queue events (e.g. focus
+        // events from a mounted handler calling `set_focus`). Their handlers may leave the
+        // vdom with more work, so ask to be polled again.
+        if self.flush_pending_dom_events() {
+            waker.wake_by_ref();
+        }
 
         true
     }
@@ -256,6 +270,21 @@ impl Document for DioxusDocument {
         };
         let mut driver = EventDriver::new(&mut self.inner, handler);
         driver.handle_ui_event(event);
+    }
+}
+
+impl DioxusDocument {
+    /// Dispatch the events queued on the document to the vdom. Returns whether there were any.
+    fn flush_pending_dom_events(&mut self) -> bool {
+        if !self.inner.borrow().has_pending_events() {
+            return false;
+        }
+        let handler = DioxusEventHandler {
+            vdom: &mut self.vdom,
+            vdom_state: &mut self.vdom_state,
+        };
+        EventDriver::new(&mut self.inner, handler).flush_pending_events();
+        true
     }
 }
 
@@ -285,6 +314,8 @@ impl EventHandler for DioxusEventHandler<'_> {
             | DomEventData::PointerDown(mevent)
             | DomEventData::PointerUp(mevent)
             | DomEventData::PointerCancel(mevent)
+            | DomEventData::GotPointerCapture(mevent)
+            | DomEventData::LostPointerCapture(mevent)
             | DomEventData::PointerLeave(mevent)
             | DomEventData::PointerEnter(mevent)
             | DomEventData::PointerOver(mevent)
@@ -311,6 +342,7 @@ impl EventHandler for DioxusEventHandler<'_> {
 
             DomEventData::Scroll(sevent) => Some(wrap_event_data(NativeScrollData(sevent.clone()))),
             DomEventData::Wheel(wevent) => Some(wrap_event_data(NativeWheelData(wevent.clone()))),
+            DomEventData::Resize(revent) => Some(wrap_event_data(NativeResizeData(*revent))),
 
             DomEventData::Focus(_) => Some(wrap_event_data(NativeFocusData)),
             DomEventData::Blur(_) => Some(wrap_event_data(NativeFocusData)),
@@ -333,6 +365,11 @@ impl EventHandler for DioxusEventHandler<'_> {
 
             // AppleStandardKeybinding events are not exposed to script
             DomEventData::AppleStandardKeybinding(_) => None,
+
+            DomEventData::DragEnter(devent)
+            | DomEventData::DragOver(devent)
+            | DomEventData::DragLeave(devent)
+            | DomEventData::Drop(devent) => Some(wrap_event_data(NativeDragData(devent.clone()))),
         };
 
         let Some(event_data) = event_data else {
@@ -368,7 +405,7 @@ mod tests {
     use super::*;
     use blitz_dom::DocumentConfig;
     use dioxus::prelude::*;
-    use dioxus_core::ScopeId;
+    use dioxus_vdom::ScopeId;
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
@@ -667,6 +704,126 @@ mod tests {
         }
         // The first round creates the (retained) template prototype nodes.
         assert_eq!(counts[1], counts[2]);
+    }
+
+    #[test]
+    // Regression test: an input focused from `onmounted` (as in TodoMVC) is focused before its
+    // text editor is created by layout. IME must still end up enabled, as on macOS the standard
+    // key bindings (e.g. `deleteBackward:` for Backspace) are only delivered while it is.
+    fn input_focused_on_mount_enables_ime() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        #[derive(Default)]
+        struct ImeShellProvider(AtomicBool);
+        impl blitz_traits::shell::ShellProvider for ImeShellProvider {
+            fn set_ime_enabled(&self, is_enabled: bool) {
+                self.0.store(is_enabled, Ordering::SeqCst);
+            }
+        }
+
+        fn app() -> Element {
+            rsx!(input {
+                r#type: "text",
+                onmounted: async move |evt| evt.set_focus(true).await.unwrap(),
+            })
+        }
+
+        let shell_provider = std::sync::Arc::new(ImeShellProvider::default());
+        let config = DocumentConfig {
+            shell_provider: Some(shell_provider.clone() as _),
+            ..Default::default()
+        };
+        let mut doc = DioxusDocument::new(VirtualDom::new(app), config);
+        doc.initial_build();
+        poll_until_idle(&mut doc);
+        doc.inner.borrow_mut().resolve(0.0);
+
+        assert!(doc.inner.borrow().get_focussed_node_id().is_some());
+        assert!(shell_provider.0.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    // Regression test for a panic. Tasks are polled while the vdom renders, at which point
+    // the document must not be borrowed.
+    fn task_polled_during_render_can_access_document() {
+        #[derive(Default)]
+        struct State {
+            focus: Cell<bool>,
+            mounted: RefCell<Option<Rc<MountedData>>>,
+        }
+
+        fn app() -> Element {
+            let state = consume_context::<Rc<State>>();
+            if state.focus.get() {
+                let mounted = state.mounted.borrow().clone().unwrap();
+                spawn(async move {
+                    mounted.set_focus(true).await.unwrap();
+                    mounted.get_client_rect().await.unwrap();
+                });
+            }
+            let focus = state.focus.get();
+            rsx!(input {
+                "data-focus": "{focus}",
+                onmounted: move |e| *state.mounted.borrow_mut() = Some(e.data()),
+            })
+        }
+
+        let state = Rc::new(State::default());
+        let vdom = VirtualDom::new(app).with_root_context(Rc::clone(&state));
+        let mut doc = DioxusDocument::new(vdom, DocumentConfig::default());
+        doc.initial_build();
+        state.focus.set(true);
+        rerender(&mut doc);
+        let inner = doc.inner.borrow();
+        let focussed = inner.get_node(inner.get_focussed_node_id().unwrap());
+        assert_eq!(
+            focussed.unwrap().attr(crate::LocalName::from("data-focus")),
+            Some("true")
+        );
+    }
+
+    #[test]
+    // Regression test for a panic. An element whose mounted event is queued can be removed again
+    // within the same render, when a scope rendered after it (here the app, dirtied by the
+    // child) drops it. Its `ElementId` is unmapped by the time the queue is flushed.
+    fn element_removed_before_its_mounted_event_is_flushed() {
+        #[derive(Default)]
+        struct State {
+            child: Cell<Option<ScopeId>>,
+            show: Cell<bool>,
+            hide_child: Cell<bool>,
+            mounted: Cell<usize>,
+        }
+
+        #[component]
+        fn Child() -> Element {
+            let state = consume_context::<Rc<State>>();
+            state.child.set(Some(dioxus_vdom::current_scope_id()));
+            if !state.show.get() {
+                return rsx!(span {});
+            }
+            state.hide_child.set(true);
+            dioxus_vdom::schedule_update_any()(ScopeId::APP);
+            rsx!(div {
+                onmounted: move |_| state.mounted.set(state.mounted.get() + 1),
+            })
+        }
+
+        fn app() -> Element {
+            let state = consume_context::<Rc<State>>();
+            rsx!(if !state.hide_child.get() {
+                Child {}
+            })
+        }
+
+        let state = Rc::new(State::default());
+        let vdom = VirtualDom::new(app).with_root_context(Rc::clone(&state));
+        let mut doc = DioxusDocument::new(vdom, DocumentConfig::default());
+        doc.initial_build();
+        state.show.set(true);
+        doc.vdom.mark_dirty(state.child.get().unwrap());
+        poll_until_idle(&mut doc);
+        assert_eq!(state.mounted.get(), 0);
     }
 
     #[test]

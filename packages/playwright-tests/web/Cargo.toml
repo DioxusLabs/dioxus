@@ -10,6 +10,8 @@ publish = false
 dioxus = { workspace = true, features = ["web"]}
 serde_json = { workspace = true }
 tracing = { workspace = true }
-tracing-wasm = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["Element", "Window"] }
+
+[lints]
+workspace = true
