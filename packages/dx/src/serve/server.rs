@@ -501,9 +501,10 @@ fn build_devserver_router(
         tracing::debug!("Proxying requests to fullstack server at {fullstack_address:?}");
         let address = fullstack_address.context("No fullstack address specified")?;
         tracing::debug!("Proxying requests to fullstack server at {address}");
+        let nocache = runner.watch_fs;
         router = router.fallback_service(super::proxy::proxy_to(
             format!("http://{address}").parse().unwrap(),
-            true,
+            nocache,
             |error| {
                 Response::builder()
                     .status(StatusCode::INTERNAL_SERVER_ERROR)
