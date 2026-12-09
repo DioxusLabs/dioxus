@@ -626,6 +626,8 @@ jobs:
           cache-workspace-crates: "true"
           cache-provider: "warpbuild"
       - name: Generate minimal-version lockfile
+        env:
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
         run: cargo +${{ env.rust_nightly }} update -Zdirect-minimal-versions
       - name: Check workspace with minimum versions
         run: cargo +1.88.0 check --workspace
