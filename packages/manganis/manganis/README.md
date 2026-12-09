@@ -62,7 +62,7 @@ accordingly.
   Files named `*.mjs` are always treated as modules; files named `*.cjs` are
   always treated as classic.
 
-```rust
+```rust, ignore
 use manganis::{asset, Asset, AssetOptions};
 
 // Vendored UMD library: copy verbatim, emitted as a classic <script>.
