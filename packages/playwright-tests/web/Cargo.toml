@@ -12,3 +12,6 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["Element", "Window"] }
+
+[lints]
+workspace = true
