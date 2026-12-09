@@ -3,8 +3,9 @@
 //! programmatic focus change).
 
 use super::{document, node};
-use blitz_dom::{Document, EventDriver, EventHandler, NodeId};
+use blitz_dom::{Document, EventDriver, EventHandler, NodeId, ScrollBehavior};
 use blitz_traits::events::{DomEvent, DomEventData, EventDispatchSource, EventState};
+use blitz_traits::time::Timestamp;
 use dioxus::prelude::*;
 use std::{cell::RefCell, rc::Rc};
 
@@ -79,6 +80,32 @@ fn dioxus_poll_dispatches_queued_focus_events() {
 }
 
 #[test]
+fn dioxus_scrollend_reports_final_scroll_offset() {
+    fn app() -> Element {
+        let mut offset = use_signal(|| None);
+        rsx! {
+            div {
+                id: "scroller",
+                style: "height: 100px; overflow-y: auto;",
+                onscrollend: move |event| offset.set(Some(event.data().scroll_top())),
+                div { style: "height: 300px;" }
+            }
+            div { id: "seen", "{offset():?}" }
+        }
+    }
+
+    let mut doc = super::component(app);
+    let scroller = node(&doc.inner(), "#scroller");
+    doc.inner_mut()
+        .scroll_to(scroller, 0.0, 50.0, ScrollBehavior::Instant);
+    doc.resolve_and_settle(Timestamp::ZERO, None);
+
+    let base = doc.inner();
+    let seen = base.get_node(node(&base, "#seen")).unwrap().text_content();
+    assert_eq!(seen, "Some(50.0)");
+}
+
+#[test]
 fn queued_events_for_dropped_nodes_are_discarded() {
     let mut doc = document(HTML);
     let a = node(&doc, "#a");
@@ -143,7 +170,12 @@ fn only_input_pointer_events_dispatch_a_mouse_event() {
         .synthetic_click_event_data(Default::default());
 
     let names_for = |doc: &mut blitz_dom::BaseDocument, source| {
-        let event = DomEvent::new(a, DomEventData::PointerMove(data.clone()), source);
+        let event = DomEvent::new(
+            a,
+            DomEventData::PointerMove(data.clone()),
+            source,
+            Timestamp::ZERO,
+        );
         assert_eq!(event.is_trusted(), source != EventDispatchSource::Script);
         doc.queue_event(event);
         let handler = RecordingHandler::default();

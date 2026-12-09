@@ -251,5 +251,5 @@ pub fn launch_cfg_with_props<P: Clone + 'static, M: 'static>(
     application.set_devtools_shortcuts(devtools_shortcuts);
 
     // Run event loop
-    event_loop.run_app(application).unwrap();
+    event_loop.run_app(Box::new(application)).unwrap();
 }

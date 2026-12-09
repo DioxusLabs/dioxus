@@ -340,7 +340,9 @@ impl EventHandler for DioxusEventHandler<'_> {
                 Some(wrap_event_data(NativeTouchData(tevent.clone())))
             }
 
-            DomEventData::Scroll(sevent) => Some(wrap_event_data(NativeScrollData(sevent.clone()))),
+            DomEventData::Scroll(sevent) | DomEventData::ScrollEnd(sevent) => {
+                Some(wrap_event_data(NativeScrollData(sevent.clone())))
+            }
             DomEventData::Wheel(wevent) => Some(wrap_event_data(NativeWheelData(wevent.clone()))),
             DomEventData::Resize(revent) => Some(wrap_event_data(NativeResizeData(*revent))),
 
@@ -736,7 +738,7 @@ mod tests {
         let mut doc = DioxusDocument::new(VirtualDom::new(app), config);
         doc.initial_build();
         poll_until_idle(&mut doc);
-        doc.inner.borrow_mut().resolve(0.0);
+        doc.inner.borrow_mut().resolve_at_frame_time();
 
         assert!(doc.inner.borrow().get_focussed_node_id().is_some());
         assert!(shell_provider.0.load(Ordering::SeqCst));

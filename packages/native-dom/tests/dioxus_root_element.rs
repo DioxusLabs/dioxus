@@ -25,7 +25,7 @@ fn main_root_matches_id_selector() {
     });
     let mut base = doc.inner_mut();
     base.viewport_mut().window_size = (800, 600);
-    base.resolve(0.0);
+    base.resolve_at_frame_time();
 
     let id = base.query_selector("#main").unwrap().unwrap();
     assert_eq!(base.get_node(id).unwrap().final_layout().size.height, 600.0);

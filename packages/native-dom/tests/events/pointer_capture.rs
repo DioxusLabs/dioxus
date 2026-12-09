@@ -5,6 +5,7 @@ use super::node;
 use blitz_dom::Document;
 use blitz_traits::events::{
     BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, PointerCoords, UiEvent,
+    UiEventData,
 };
 use dioxus::prelude::*;
 use std::rc::Rc;
@@ -70,18 +71,30 @@ fn captured_pointer_events_go_to_the_capturing_element() {
     let mut doc = super::component(app);
     doc.poll(None);
 
-    doc.handle_ui_event(UiEvent::PointerDown(pointer(&doc, 50.0, 50.0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer(
+        &doc, 50.0, 50.0,
+    ))));
     doc.poll(None);
-    doc.handle_ui_event(UiEvent::PointerMove(pointer(&doc, 150.0, 50.0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer(
+        &doc, 150.0, 50.0,
+    ))));
     doc.poll(None);
     // The pointer leaves the window while captured
-    doc.handle_ui_event(UiEvent::PointerLeave(pointer(&doc, 150.0, 50.0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerLeave(pointer(
+        &doc, 150.0, 50.0,
+    ))));
     doc.poll(None);
-    doc.handle_ui_event(UiEvent::PointerMove(pointer(&doc, 900.0, -40.0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer(
+        &doc, 900.0, -40.0,
+    ))));
     doc.poll(None);
-    doc.handle_ui_event(UiEvent::PointerUp(pointer(&doc, 150.0, 50.0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer(
+        &doc, 150.0, 50.0,
+    ))));
     doc.poll(None);
-    doc.handle_ui_event(UiEvent::PointerMove(pointer(&doc, 150.0, 60.0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer(
+        &doc, 150.0, 60.0,
+    ))));
     doc.poll(None);
 
     let base = doc.inner();
@@ -102,13 +115,21 @@ fn captured_touch_moves_go_to_the_capturing_element() {
         event.id = BlitzPointerId::finger(0);
         event
     };
-    doc.handle_ui_event(UiEvent::PointerDown(finger(&doc, 50.0, 50.0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(finger(
+        &doc, 50.0, 50.0,
+    ))));
     doc.poll(None);
-    doc.handle_ui_event(UiEvent::PointerMove(finger(&doc, 150.0, 50.0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(finger(
+        &doc, 150.0, 50.0,
+    ))));
     doc.poll(None);
-    doc.handle_ui_event(UiEvent::PointerUp(finger(&doc, 150.0, 50.0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(finger(
+        &doc, 150.0, 50.0,
+    ))));
     doc.poll(None);
-    doc.handle_ui_event(UiEvent::PointerMove(pointer(&doc, 150.0, 60.0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer(
+        &doc, 150.0, 60.0,
+    ))));
     doc.poll(None);
 
     let base = doc.inner();
@@ -144,7 +165,7 @@ fn mouse_pen_and_fingers_get_distinct_pointer_ids() {
     ] {
         let mut event = pointer(&doc, 50.0, 50.0);
         event.id = id;
-        doc.handle_ui_event(UiEvent::PointerDown(event));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(event)));
         doc.poll(None);
     }
 
