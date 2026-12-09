@@ -4,7 +4,8 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath("com.android.tools.build:gradle:9.5.0")
+        // Pinned by `agpVersion` (e.g. `-PagpVersion=9.4.1` or `gradle.properties`); defaults to AGP 9.5.3.
+        classpath("com.android.tools.build:gradle:${findProperty("agpVersion") ?: "9.5.3"}")
     }
 }
 

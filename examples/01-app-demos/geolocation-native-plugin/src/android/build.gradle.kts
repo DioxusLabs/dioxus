@@ -1,7 +1,7 @@
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 
 plugins {
-    id("com.android.library") version "9.4.0"
+    id("com.android.library")
 }
 
 // dx bundles this module into its generated Android project; compile against the same
