@@ -350,6 +350,7 @@ jobs:
         working-directory: ${{ env.DIOXUS_WORKSPACE }}/packages/playwright-tests
         env:
           CARGO_INCREMENTAL: 1
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
         run: |
           npm ci
           npm install -D @playwright/test
