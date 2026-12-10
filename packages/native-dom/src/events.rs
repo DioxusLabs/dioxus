@@ -158,34 +158,52 @@ impl HtmlEventConverter for NativeConverter {
     }
 }
 
-pub(crate) struct AnimationWaiter {
+struct AnimationWaiter {
+    id: u64,
     node_id: NodeId,
     waker: Option<Waker>,
-    done: bool,
 }
 
-pub(crate) type AnimationWaiters = Rc<RefCell<Vec<Rc<RefCell<AnimationWaiter>>>>>;
+#[derive(Default)]
+pub(crate) struct AnimationWaiters {
+    next_id: u64,
+    entries: Vec<AnimationWaiter>,
+}
 
-pub(crate) fn poll_animation_waiters(waiters: &AnimationWaiters, doc: &BaseDocument) -> bool {
-    if waiters.borrow().is_empty() {
-        return false;
+impl AnimationWaiters {
+    fn register(&mut self, node_id: NodeId) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.entries.push(AnimationWaiter {
+            id,
+            node_id,
+            waker: None,
+        });
+        id
     }
+}
+
+pub(crate) fn poll_animation_waiters(
+    waiters: &Rc<RefCell<AnimationWaiters>>,
+    doc: &BaseDocument,
+) -> bool {
     let mut to_wake = Vec::new();
-    waiters.borrow_mut().retain(|entry| {
-        let mut waiter = entry.borrow_mut();
-        if waiter.done {
+    {
+        let mut waiters = waiters.borrow_mut();
+        if waiters.entries.is_empty() {
             return false;
         }
-        if !doc.has_active_animations(waiter.node_id) {
-            waiter.done = true;
-            if let Some(waker) = waiter.waker.take() {
-                to_wake.push(waker);
+        waiters.entries.retain_mut(|waiter| {
+            if !doc.has_active_animations(waiter.node_id) {
+                if let Some(waker) = waiter.waker.take() {
+                    to_wake.push(waker);
+                }
+                false
+            } else {
+                true
             }
-            false
-        } else {
-            true
-        }
-    });
+        });
+    }
     let woke = !to_wake.is_empty();
     for waker in to_wake {
         waker.wake();
@@ -195,39 +213,34 @@ pub(crate) fn poll_animation_waiters(waiters: &AnimationWaiters, doc: &BaseDocum
 
 struct AwaitAnimationsFuture {
     doc: Rc<RefCell<BaseDocument>>,
-    waiters: AnimationWaiters,
-    entry: Rc<RefCell<AnimationWaiter>>,
+    waiters: Rc<RefCell<AnimationWaiters>>,
+    id: u64,
+    node_id: NodeId,
 }
 
 impl Future for AwaitAnimationsFuture {
     type Output = MountedResult<()>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let mut waiter = self.entry.borrow_mut();
-        if waiter.done {
+        let mut waiters = self.waiters.borrow_mut();
+        let Some(pos) = waiters.entries.iter().position(|w| w.id == self.id) else {
             return Poll::Ready(Ok(()));
-        }
+        };
         if let Ok(doc) = self.doc.try_borrow()
-            && !doc.has_active_animations(waiter.node_id)
+            && !doc.has_active_animations(self.node_id)
         {
-            waiter.done = true;
-            waiter.waker = None;
+            waiters.entries.swap_remove(pos);
             return Poll::Ready(Ok(()));
         }
-        waiter.waker = Some(cx.waker().clone());
+        waiters.entries[pos].waker = Some(cx.waker().clone());
         Poll::Pending
     }
 }
 
 impl Drop for AwaitAnimationsFuture {
     fn drop(&mut self) {
-        {
-            let mut waiter = self.entry.borrow_mut();
-            waiter.done = true;
-            waiter.waker = None;
-        }
         if let Ok(mut waiters) = self.waiters.try_borrow_mut() {
-            waiters.retain(|entry| !Rc::ptr_eq(entry, &self.entry));
+            waiters.entries.retain(|w| w.id != self.id);
         }
     }
 }
@@ -236,7 +249,7 @@ impl Drop for AwaitAnimationsFuture {
 pub struct NodeHandle {
     pub(crate) doc: Rc<RefCell<BaseDocument>>,
     pub(crate) node_id: NodeId,
-    pub(crate) animation_waiters: AnimationWaiters,
+    pub(crate) animation_waiters: Rc<RefCell<AnimationWaiters>>,
 }
 
 impl NodeHandle {
@@ -483,16 +496,12 @@ impl RenderedElementBacking for NodeHandle {
         }
         drop(doc);
 
-        let entry = Rc::new(RefCell::new(AnimationWaiter {
-            node_id: self.node_id,
-            waker: None,
-            done: false,
-        }));
-        self.animation_waiters.borrow_mut().push(Rc::clone(&entry));
+        let id = self.animation_waiters.borrow_mut().register(self.node_id);
         Box::pin(AwaitAnimationsFuture {
             doc: Rc::clone(&self.doc),
             waiters: Rc::clone(&self.animation_waiters),
-            entry,
+            id,
+            node_id: self.node_id,
         })
     }
 }

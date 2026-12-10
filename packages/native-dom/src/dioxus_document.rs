@@ -70,7 +70,7 @@ pub struct DioxusDocument {
     pub inner: Rc<RefCell<BaseDocument>>,
     pub vdom: VirtualDom,
     pub vdom_state: DioxusState,
-    pub(crate) animation_waiters: AnimationWaiters,
+    pub(crate) animation_waiters: Rc<RefCell<AnimationWaiters>>,
 
     #[allow(unused)]
     pub(crate) html_element_id: NodeId,
@@ -134,7 +134,7 @@ impl DioxusDocument {
         Self {
             vdom,
             vdom_state,
-            animation_waiters: Rc::new(RefCell::new(Vec::new())),
+            animation_waiters: Rc::new(RefCell::new(AnimationWaiters::default())),
             inner: Rc::new(RefCell::new(doc)),
             html_element_id,
             head_element_id,
@@ -303,7 +303,7 @@ impl DioxusDocument {
 pub struct DioxusEventHandler<'v> {
     vdom: &'v mut VirtualDom,
     vdom_state: &'v mut DioxusState,
-    animation_waiters: &'v AnimationWaiters,
+    animation_waiters: &'v Rc<RefCell<AnimationWaiters>>,
 }
 
 impl EventHandler for DioxusEventHandler<'_> {
