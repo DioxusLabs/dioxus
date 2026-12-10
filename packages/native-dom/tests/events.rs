@@ -6,6 +6,8 @@ mod event_queue;
 mod native_wheel_data;
 #[path = "events/pointer_capture.rs"]
 mod pointer_capture;
+#[path = "events/renderer_events.rs"]
+mod renderer_events;
 #[path = "events/resize.rs"]
 mod resize;
 

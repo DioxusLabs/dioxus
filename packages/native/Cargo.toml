@@ -29,7 +29,6 @@ writing-mode = ["blitz-dom/writing-mode", "dioxus-native-dom/writing-mode"]
 # Shell Features
 file-dialog = ["blitz-shell/file-dialog"]
 accessibility = ["blitz-shell/accessibility", "blitz-dom/accessibility"]
-data-uri = ["blitz-shell/data-uri"]
 
 # Renderer features
 vello = ["dep:anyrender_vello", "dep:wgpu_context"]
@@ -51,6 +50,7 @@ scrollbars = ["blitz-paint/scrollbars"]
 # No-op on wasm32 (blitz_net::Provider needs tokio's threaded runtime); launch_cfg
 # falls back to the in-process DioxusNativeNetProvider there.
 net = ["dep:tokio", "dep:blitz-net"]
+data-uri = ["blitz-traits/data-uri"]
 html = ["dep:blitz-html"]
 
 # Dev
@@ -76,7 +76,7 @@ blitz-html = { workspace = true, optional = true }
 blitz-net = { workspace = true, optional = true }
 blitz-paint = { workspace = true, optional = true, features = ["custom-widget"] }
 blitz-traits = { workspace = true }
-blitz-shell = { workspace = true }
+blitz-shell = { workspace = true, features = ["winit"] }
 
 # AnyRender dependencies
 anyrender = { workspace = true }
