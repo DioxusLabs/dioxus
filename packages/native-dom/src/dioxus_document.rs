@@ -1,9 +1,10 @@
 //! Integration between Dioxus and Blitz
 use crate::NodeId;
 use crate::events::{
-    BlitzKeyboardData, NativeAnimationData, NativeConverter, NativeDragData, NativeFocusData,
-    NativeFormData, NativePointerData, NativeResizeData, NativeScrollData, NativeTouchData,
-    NativeTransitionData, NativeWheelData, NodeHandle,
+    AnimationWaiters, BlitzKeyboardData, NativeAnimationData, NativeConverter, NativeDragData,
+    NativeFocusData, NativeFormData, NativePointerData, NativeResizeData, NativeScrollData,
+    NativeTouchData, NativeTransitionData, NativeWheelData, NodeHandle,
+    wake_settled_animation_waiters,
 };
 use crate::mutation_writer::DioxusState;
 use crate::qual_name;
@@ -70,6 +71,7 @@ pub struct DioxusDocument {
     pub inner: Rc<RefCell<BaseDocument>>,
     pub vdom: VirtualDom,
     pub vdom_state: DioxusState,
+    pub(crate) animation_waiters: AnimationWaiters,
 
     #[allow(unused)]
     pub(crate) html_element_id: NodeId,
@@ -133,6 +135,7 @@ impl DioxusDocument {
         Self {
             vdom,
             vdom_state,
+            animation_waiters: Rc::new(RefCell::new(Vec::new())),
             inner: Rc::new(RefCell::new(doc)),
             html_element_id,
             head_element_id,
@@ -193,6 +196,7 @@ impl DioxusDocument {
                     Rc::new(PlatformEventData::new(Box::new(NodeHandle {
                         doc: Rc::clone(&self.inner),
                         node_id,
+                        animation_waiters: Rc::clone(&self.animation_waiters),
                     }))) as Rc<dyn Any>,
                     false,
                 );
@@ -234,6 +238,7 @@ impl Document for DioxusDocument {
         // Dispatch events queued on the document since it was last driven, before running
         // the vdom so that it picks up any work their handlers schedule.
         self.flush_pending_dom_events();
+        self.wake_settled_animation_waiters();
 
         {
             let fut = self.vdom.wait_for_work();
@@ -255,9 +260,10 @@ impl Document for DioxusDocument {
         self.flush_queued_mounted_events();
 
         // Applying mutations and running mounted handlers can queue events (e.g. focus
-        // events from a mounted handler calling `set_focus`). Their handlers may leave the
-        // vdom with more work, so ask to be polled again.
-        if self.flush_pending_dom_events() {
+        // events from a mounted handler calling `set_focus`) or remove nodes with pending
+        // animation waiters. Their handlers/tasks may leave the vdom with more work, so ask
+        // to be polled again.
+        if self.flush_pending_dom_events() | self.wake_settled_animation_waiters() {
             waker.wake_by_ref();
         }
 
@@ -268,6 +274,7 @@ impl Document for DioxusDocument {
         let handler = DioxusEventHandler {
             vdom: &mut self.vdom,
             vdom_state: &mut self.vdom_state,
+            animation_waiters: &self.animation_waiters,
         };
         let mut driver = EventDriver::new(&mut self.inner, handler);
         driver.handle_ui_event(event);
@@ -283,15 +290,21 @@ impl DioxusDocument {
         let handler = DioxusEventHandler {
             vdom: &mut self.vdom,
             vdom_state: &mut self.vdom_state,
+            animation_waiters: &self.animation_waiters,
         };
         EventDriver::new(&mut self.inner, handler).flush_pending_events();
         true
+    }
+
+    fn wake_settled_animation_waiters(&self) -> bool {
+        wake_settled_animation_waiters(&self.animation_waiters, &self.inner.borrow())
     }
 }
 
 pub struct DioxusEventHandler<'v> {
     vdom: &'v mut VirtualDom,
     vdom_state: &'v mut DioxusState,
+    animation_waiters: &'v AnimationWaiters,
 }
 
 impl EventHandler for DioxusEventHandler<'_> {
@@ -302,6 +315,16 @@ impl EventHandler for DioxusEventHandler<'_> {
         doc: &mut dyn Document,
         event_state: &mut EventState,
     ) {
+        if matches!(
+            event.data,
+            DomEventData::AnimationEnd(_)
+                | DomEventData::AnimationCancel(_)
+                | DomEventData::TransitionEnd(_)
+                | DomEventData::TransitionCancel(_)
+        ) {
+            wake_settled_animation_waiters(self.animation_waiters, &doc.inner());
+        }
+
         // As an optimisation we maintain a count of the total number event handlers of a given type
         // If this count is zero then we can skip handling that kind of event entirely.
         let event_kind_idx = event.data.discriminant() as usize;
@@ -918,5 +941,78 @@ mod tests {
         assert!(is_err(
             mounted.scroll(Default::default(), ScrollBehavior::Instant)
         ));
+        assert!(is_err(mounted.await_all_animations()));
+    }
+
+    #[test]
+    fn await_all_animations_waits_until_finished_or_removed() {
+        use std::task::{Context, Poll, Waker};
+        use std::time::Duration;
+
+        #[derive(Default)]
+        struct State {
+            show: Cell<bool>,
+            animate: Cell<bool>,
+            mounted: RefCell<Option<Rc<MountedData>>>,
+        }
+
+        fn app() -> Element {
+            let state = consume_context::<Rc<State>>();
+            let class = if state.animate.get() { "fade" } else { "" };
+            rsx! {
+                style {
+                    "@keyframes fade {{ from {{ opacity: 1; }} to {{ opacity: 0; }} }} .fade {{ animation: fade 0.1s linear; }}"
+                }
+                if state.show.get() {
+                    div {
+                        class: "{class}",
+                        onmounted: move |e| *state.mounted.borrow_mut() = Some(e.data()),
+                    }
+                }
+            }
+        }
+
+        let state = Rc::new(State::default());
+        state.show.set(true);
+        let vdom = VirtualDom::new(app).with_root_context(Rc::clone(&state));
+        let mut doc = DioxusDocument::new(vdom, DocumentConfig::default());
+        doc.initial_build();
+        let mounted = state.mounted.take().unwrap();
+
+        let mut cx = Context::from_waker(Waker::noop());
+
+        // No animation active: resolves immediately.
+        assert!(matches!(
+            pin!(mounted.await_all_animations()).poll(&mut cx),
+            Poll::Ready(Ok(()))
+        ));
+
+        // Start a 100ms CSS animation (with no `onanimationend` listener on the element).
+        state.animate.set(true);
+        rerender(&mut doc);
+        let mut fut = mounted.await_all_animations();
+        assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Pending));
+
+        // Mid-animation (50ms): still pending.
+        let t0 = doc.inner.borrow().time_origin();
+        doc.resolve_and_settle(t0 + Duration::from_millis(50), None);
+        assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Pending));
+
+        // Past animation end (150ms): AnimationEnd wakes and resolves the future.
+        doc.resolve_and_settle(t0 + Duration::from_millis(150), None);
+        assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+
+        // Restart the animation and unmount the element mid-animation: resolves instead of hanging.
+        state.animate.set(false);
+        rerender(&mut doc);
+        doc.resolve_and_settle(t0 + Duration::from_millis(200), None);
+        state.animate.set(true);
+        rerender(&mut doc);
+        let mut fut = mounted.await_all_animations();
+        assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Pending));
+
+        state.show.set(false);
+        rerender(&mut doc);
+        assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
     }
 }

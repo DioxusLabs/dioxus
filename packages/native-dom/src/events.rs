@@ -39,6 +39,7 @@ use std::{
     path::PathBuf,
     pin::Pin,
     rc::Rc,
+    task::{Context, Poll, Waker},
 };
 
 use crate::NodeId;
@@ -157,10 +158,88 @@ impl HtmlEventConverter for NativeConverter {
     }
 }
 
+pub(crate) struct AnimationWaiter {
+    node_id: NodeId,
+    waker: Option<Waker>,
+    done: bool,
+}
+
+pub(crate) type AnimationWaiters = Rc<RefCell<Vec<Rc<RefCell<AnimationWaiter>>>>>;
+
+pub(crate) fn wake_settled_animation_waiters(
+    waiters: &AnimationWaiters,
+    doc: &BaseDocument,
+) -> bool {
+    if waiters.borrow().is_empty() {
+        return false;
+    }
+    let mut to_wake = Vec::new();
+    waiters.borrow_mut().retain(|entry| {
+        let mut waiter = entry.borrow_mut();
+        if waiter.done {
+            return false;
+        }
+        if !doc.has_active_animations(waiter.node_id) {
+            waiter.done = true;
+            if let Some(waker) = waiter.waker.take() {
+                to_wake.push(waker);
+            }
+            false
+        } else {
+            true
+        }
+    });
+    let woke = !to_wake.is_empty();
+    for waker in to_wake {
+        waker.wake();
+    }
+    woke
+}
+
+struct AwaitAnimationsFuture {
+    doc: Rc<RefCell<BaseDocument>>,
+    waiters: AnimationWaiters,
+    entry: Rc<RefCell<AnimationWaiter>>,
+}
+
+impl Future for AwaitAnimationsFuture {
+    type Output = MountedResult<()>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut waiter = self.entry.borrow_mut();
+        if waiter.done {
+            return Poll::Ready(Ok(()));
+        }
+        if let Ok(doc) = self.doc.try_borrow()
+            && !doc.has_active_animations(waiter.node_id)
+        {
+            waiter.done = true;
+            waiter.waker = None;
+            return Poll::Ready(Ok(()));
+        }
+        waiter.waker = Some(cx.waker().clone());
+        Poll::Pending
+    }
+}
+
+impl Drop for AwaitAnimationsFuture {
+    fn drop(&mut self) {
+        {
+            let mut waiter = self.entry.borrow_mut();
+            waiter.done = true;
+            waiter.waker = None;
+        }
+        if let Ok(mut waiters) = self.waiters.try_borrow_mut() {
+            waiters.retain(|entry| !Rc::ptr_eq(entry, &self.entry));
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct NodeHandle {
     pub(crate) doc: Rc<RefCell<BaseDocument>>,
     pub(crate) node_id: NodeId,
+    pub(crate) animation_waiters: AnimationWaiters,
 }
 
 impl NodeHandle {
@@ -385,6 +464,31 @@ impl RenderedElementBacking for NodeHandle {
             // Releasing a pointer that this node has not captured does nothing, as on the web
             NodeHandle::release_pointer_capture(self, id);
             true
+        })
+    }
+
+    fn await_all_animations(&self) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        let mut doc = self.doc_mut();
+        if doc.get_node(self.node_id).is_none() {
+            drop(doc);
+            return self.node_not_exist_err();
+        }
+        doc.resolve_at_frame_time();
+        if !doc.has_active_animations(self.node_id) {
+            return Box::pin(async { Ok(()) });
+        }
+        drop(doc);
+
+        let entry = Rc::new(RefCell::new(AnimationWaiter {
+            node_id: self.node_id,
+            waker: None,
+            done: false,
+        }));
+        self.animation_waiters.borrow_mut().push(Rc::clone(&entry));
+        Box::pin(AwaitAnimationsFuture {
+            doc: Rc::clone(&self.doc),
+            waiters: Rc::clone(&self.animation_waiters),
+            entry,
         })
     }
 }
