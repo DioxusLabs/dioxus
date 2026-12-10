@@ -3,8 +3,7 @@ use crate::NodeId;
 use crate::events::{
     AnimationWaiters, BlitzKeyboardData, NativeAnimationData, NativeConverter, NativeDragData,
     NativeFocusData, NativeFormData, NativePointerData, NativeResizeData, NativeScrollData,
-    NativeTouchData, NativeTransitionData, NativeWheelData, NodeHandle,
-    wake_settled_animation_waiters,
+    NativeTouchData, NativeTransitionData, NativeWheelData, NodeHandle, poll_animation_waiters,
 };
 use crate::mutation_writer::DioxusState;
 use crate::qual_name;
@@ -238,7 +237,7 @@ impl Document for DioxusDocument {
         // Dispatch events queued on the document since it was last driven, before running
         // the vdom so that it picks up any work their handlers schedule.
         self.flush_pending_dom_events();
-        self.wake_settled_animation_waiters();
+        self.poll_animation_waiters();
 
         {
             let fut = self.vdom.wait_for_work();
@@ -263,7 +262,7 @@ impl Document for DioxusDocument {
         // events from a mounted handler calling `set_focus`) or remove nodes with pending
         // animation waiters. Their handlers/tasks may leave the vdom with more work, so ask
         // to be polled again.
-        if self.flush_pending_dom_events() | self.wake_settled_animation_waiters() {
+        if self.flush_pending_dom_events() | self.poll_animation_waiters() {
             waker.wake_by_ref();
         }
 
@@ -296,8 +295,8 @@ impl DioxusDocument {
         true
     }
 
-    fn wake_settled_animation_waiters(&self) -> bool {
-        wake_settled_animation_waiters(&self.animation_waiters, &self.inner.borrow())
+    fn poll_animation_waiters(&self) -> bool {
+        poll_animation_waiters(&self.animation_waiters, &self.inner.borrow())
     }
 }
 
@@ -322,7 +321,7 @@ impl EventHandler for DioxusEventHandler<'_> {
                 | DomEventData::TransitionEnd(_)
                 | DomEventData::TransitionCancel(_)
         ) {
-            wake_settled_animation_waiters(self.animation_waiters, &doc.inner());
+            poll_animation_waiters(self.animation_waiters, &doc.inner());
         }
 
         // As an optimisation we maintain a count of the total number event handlers of a given type

@@ -166,10 +166,7 @@ pub(crate) struct AnimationWaiter {
 
 pub(crate) type AnimationWaiters = Rc<RefCell<Vec<Rc<RefCell<AnimationWaiter>>>>>;
 
-pub(crate) fn wake_settled_animation_waiters(
-    waiters: &AnimationWaiters,
-    doc: &BaseDocument,
-) -> bool {
+pub(crate) fn poll_animation_waiters(waiters: &AnimationWaiters, doc: &BaseDocument) -> bool {
     if waiters.borrow().is_empty() {
         return false;
     }
