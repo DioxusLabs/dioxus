@@ -3,21 +3,21 @@ use blitz_dom::{
     ScrollLogicalPosition as BlitzScrollLogicalPosition,
 };
 use blitz_traits::events::{
-    BlitzDragEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
-    BlitzScrollEvent, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource,
-    MouseEventButton, PointerKind,
+    BlitzAnimationEvent, BlitzDragEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId,
+    BlitzResizeEvent, BlitzScrollEvent, BlitzTransitionEvent, BlitzWheelDelta, BlitzWheelEvent,
+    BlitzWheelPhase, BlitzWheelSource, MouseEventButton, PointerKind,
 };
 use blitz_traits::net::Bytes;
 use dioxus_html::{
     AnimationData, BeforeInputData, CancelData, ClipboardData, CompositionData, DataTransfer,
-    DragData, FileData, FocusData, FormData, FormValue, HasDataTransferData, HasDragData,
-    HasFileData, HasFocusData, HasFormData, HasKeyboardData, HasMouseData, HasPointerData,
-    HasResizeData, HasScrollData, HasTouchData, HasTouchPointData, HasWheelData,
-    HtmlEventConverter, ImageData, KeyboardData, MediaData, MountedData, MountedError,
-    MountedResult, MouseData, NativeDataTransfer, NativeFileData, PlatformEventData, PointerData,
-    RenderedElementBacking, ResizeData, ResizeResult, ScrollBehavior, ScrollData,
-    ScrollLogicalPosition, ScrollToOptions, SelectionData, ToggleData, TouchData, TouchPoint,
-    TransitionData, VisibleData, WheelData,
+    DragData, FileData, FocusData, FormData, FormValue, HasAnimationData, HasDataTransferData,
+    HasDragData, HasFileData, HasFocusData, HasFormData, HasKeyboardData, HasMouseData,
+    HasPointerData, HasResizeData, HasScrollData, HasTouchData, HasTouchPointData,
+    HasTransitionData, HasWheelData, HtmlEventConverter, ImageData, KeyboardData, MediaData,
+    MountedData, MountedError, MountedResult, MouseData, NativeDataTransfer, NativeFileData,
+    PlatformEventData, PointerData, RenderedElementBacking, ResizeData, ResizeResult,
+    ScrollBehavior, ScrollData, ScrollLogicalPosition, ScrollToOptions, SelectionData, ToggleData,
+    TouchData, TouchPoint, TransitionData, VisibleData, WheelData,
     geometry::{
         ClientPoint, ElementPoint, PagePoint, PixelsRect, PixelsSize, PixelsVector2D, ScreenPoint,
         WheelDelta,
@@ -74,8 +74,12 @@ impl HtmlEventConverter for NativeConverter {
         NativeFocusData {}.into()
     }
 
-    fn convert_animation_data(&self, _event: &PlatformEventData) -> AnimationData {
-        unimplemented!("todo: convert_animation_data in dioxus-native. requires support in blitz")
+    fn convert_animation_data(&self, event: &PlatformEventData) -> AnimationData {
+        event
+            .downcast::<NativeAnimationData>()
+            .unwrap()
+            .clone()
+            .into()
     }
 
     fn convert_before_input_data(&self, _event: &PlatformEventData) -> BeforeInputData {
@@ -132,8 +136,12 @@ impl HtmlEventConverter for NativeConverter {
         event.downcast::<NativeTouchData>().unwrap().clone().into()
     }
 
-    fn convert_transition_data(&self, _event: &PlatformEventData) -> TransitionData {
-        unimplemented!("todo: convert_transition_data in dioxus-native. requires support in blitz")
+    fn convert_transition_data(&self, event: &PlatformEventData) -> TransitionData {
+        event
+            .downcast::<NativeTransitionData>()
+            .unwrap()
+            .clone()
+            .into()
     }
 
     fn convert_wheel_data(&self, event: &PlatformEventData) -> WheelData {
@@ -681,6 +689,48 @@ impl HasScrollData for NativeScrollData {
 
     fn client_height(&self) -> i32 {
         self.0.client_height
+    }
+}
+
+#[derive(Clone)]
+pub struct NativeAnimationData(pub(crate) BlitzAnimationEvent);
+
+impl HasAnimationData for NativeAnimationData {
+    fn as_any(&self) -> &dyn Any {
+        self as &dyn Any
+    }
+
+    fn animation_name(&self) -> String {
+        self.0.animation_name.clone()
+    }
+
+    fn pseudo_element(&self) -> String {
+        self.0.pseudo_element.clone()
+    }
+
+    fn elapsed_time(&self) -> f32 {
+        self.0.elapsed_time
+    }
+}
+
+#[derive(Clone)]
+pub struct NativeTransitionData(pub(crate) BlitzTransitionEvent);
+
+impl HasTransitionData for NativeTransitionData {
+    fn as_any(&self) -> &dyn Any {
+        self as &dyn Any
+    }
+
+    fn property_name(&self) -> String {
+        self.0.property_name.clone()
+    }
+
+    fn pseudo_element(&self) -> String {
+        self.0.pseudo_element.clone()
+    }
+
+    fn elapsed_time(&self) -> f32 {
+        self.0.elapsed_time
     }
 }
 
