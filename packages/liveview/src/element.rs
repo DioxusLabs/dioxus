@@ -145,6 +145,27 @@ impl RenderedElementBacking for LiveviewElement {
             }
         })
     }
+
+    fn await_all_animations(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = MountedResult<()>>>> {
+        let script = format!(
+            "return window.interpreter.awaitAllAnimations({});",
+            self.id.raw()
+        );
+        let fut = self.query.new_query::<bool>(&script).resolve();
+        Box::pin(async move {
+            match fut.await {
+                Ok(true) => Ok(()),
+                Ok(false) => MountedResult::Err(dioxus_html::MountedError::OperationFailed(
+                    Box::new(DesktopQueryError::FailedToQuery),
+                )),
+                Err(err) => {
+                    MountedResult::Err(dioxus_html::MountedError::OperationFailed(Box::new(err)))
+                }
+            }
+        })
+    }
 }
 
 #[derive(Debug)]
