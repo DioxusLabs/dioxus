@@ -38,6 +38,12 @@ use syn::{LitBool, LitInt, Pat, PatType, spanned::Spanned};
 /// }
 /// ```
 ///
+/// Mark a JSON body parameter with `#[server(default)]` to use its [`Default`]
+/// value when the request omits that field.
+///
+/// The same attribute works on named query parameters in route macros. For
+/// extractors such as `Form<T>`, put `#[serde(default)]` on fields of `T` instead.
+///
 /// ## Named Arguments
 ///
 /// You can use any combination of the following named arguments:
@@ -225,6 +231,24 @@ fn route_impl_with_route(
         .attrs
         .retain(|attr| !attr.path().is_ident("middleware"));
 
+    let mut defaults = HashMap::new();
+    for (index, input) in function.sig.inputs.iter_mut().enumerate() {
+        if let FnArg::Typed(input) = input {
+            for attr in input
+                .attrs
+                .extract_if(.., |attr| attr.path().is_ident("server"))
+            {
+                if !matches!(attr.parse_args::<Meta>()?, Meta::Path(path) if path.is_ident("default"))
+                {
+                    return Err(Error::new(attr.span(), "expected #[server(default)]"));
+                }
+                if defaults.insert(index, attr.span()).is_some() {
+                    return Err(Error::new(attr.span(), "duplicate #[server(default)]"));
+                }
+            }
+        }
+    }
+
     // Attach `#[allow(unused_mut)]` to all original inputs to avoid warnings
     let outer_inputs = function
         .sig
@@ -248,9 +272,21 @@ fn route_impl_with_route(
     // .collect::<Punctuated<_, Token![,]>>();
 
     let route = CompiledRoute::from_route(route, &function, false, method_from_macro)?;
-    let query_params_struct = route.query_params_struct(false);
+    let query_params_struct = route.query_params_struct(false, &defaults);
     let method_ident = &route.method;
     let body_json_args = route.remaining_pattypes_named(&function.sig.inputs);
+    if let Some((_, span)) = defaults.iter().find(|&(&index, _)| {
+        !body_json_args.iter().any(|(i, _)| *i == index)
+            && !route
+                .query_params
+                .iter()
+                .any(|param| param.arg_idx == index && !param.catch_all)
+    }) {
+        return Err(Error::new(
+            *span,
+            "#[server(default)] requires a JSON body field or named query parameter",
+        ));
+    }
     let body_json_names = body_json_args
         .iter()
         .map(|(i, pat_type)| match &*pat_type.pat {
@@ -333,16 +369,24 @@ fn route_impl_with_route(
             .enumerate()
             .map(|(idx, _)| format_ident!("__Ty{}", idx));
 
-        let names = body_json_names.iter().enumerate().map(|(idx, name)| {
-            let ty_name = format_ident!("__Ty{}", idx);
-            quote! { #name: #ty_name }
-        });
+        let fields = body_json_names.iter().zip(&body_json_args).enumerate().map(
+            |(idx, (name, (arg_idx, _)))| {
+                let ty_name = format_ident!("__Ty{}", idx);
+                let default = defaults.contains_key(arg_idx).then(|| {
+                    // A field-level bound adds Default only for the annotated type.
+                    let bound =
+                        format!("{ty_name}: serde::Deserialize<'de> + ::core::default::Default");
+                    quote! { #[serde(default, bound(deserialize = #bound))] }
+                });
+                quote! { #default #name: #ty_name }
+            },
+        );
 
         quote! {
             #[derive(serde::Serialize, serde::Deserialize)]
             #[serde(crate = "serde")]
             struct ___Body_Serialize___< #(#tys,)* > {
-                #(#names,)*
+                #(#fields,)*
             }
         }
     };
@@ -778,20 +822,28 @@ impl CompiledRoute {
         out
     }
 
-    pub fn query_params_struct(&self, with_aide: bool) -> TokenStream2 {
+    pub fn query_params_struct(
+        &self,
+        with_aide: bool,
+        defaults: &HashMap<usize, Span>,
+    ) -> TokenStream2 {
         let fields = self.query_params.iter().map(|item| {
             let name = &item.name;
             let binding = &item.binding;
+            let default = defaults
+                .contains_key(&item.arg_idx)
+                .then(|| quote! { #[serde(default)] });
             let ty = &item.ty;
             if item.catch_all {
                 quote! {}
             } else if item.binding != item.name {
                 quote! {
+                    #default
                     #[serde(rename = #name)]
                     #binding: #ty,
                 }
             } else {
-                quote! { #binding: #ty, }
+                quote! { #default #binding: #ty, }
             }
         });
         let derive = match with_aide {
@@ -1768,142 +1820,6 @@ impl Parse for ServerFnArgs {
             impl_deref,
             protocol,
             server_args,
-        })
-    }
-}
-
-/// An argument type in a server function.
-#[allow(unused)]
-// todo - we used to support a number of these attributes and pass them along to serde. bring them back.
-#[derive(Debug, Clone)]
-struct ServerFnArg {
-    /// The attributes on the server function argument.
-    server_fn_attributes: Vec<Attribute>,
-    /// The type of the server function argument.
-    arg: syn::PatType,
-}
-
-impl ToTokens for ServerFnArg {
-    fn to_tokens(&self, tokens: &mut TokenStream2) {
-        let ServerFnArg { arg, .. } = self;
-        tokens.extend(quote! {
-            #arg
-        });
-    }
-}
-
-impl Parse for ServerFnArg {
-    fn parse(input: ParseStream) -> Result<Self> {
-        let arg: syn::FnArg = input.parse()?;
-        let mut arg = match arg {
-            FnArg::Receiver(_) => {
-                return Err(syn::Error::new(
-                    arg.span(),
-                    "cannot use receiver types in server function macro",
-                ));
-            }
-            FnArg::Typed(t) => t,
-        };
-
-        fn rename_path(path: Path, from_ident: Ident, to_ident: Ident) -> Path {
-            if path.is_ident(&from_ident) {
-                Path {
-                    leading_colon: None,
-                    segments: Punctuated::from_iter([PathSegment {
-                        ident: to_ident,
-                        arguments: PathArguments::None,
-                    }]),
-                }
-            } else {
-                path
-            }
-        }
-
-        let server_fn_attributes = arg
-            .attrs
-            .iter()
-            .cloned()
-            .map(|attr| {
-                if attr.path().is_ident("server") {
-                    // Allow the following attributes:
-                    // - #[server(default)]
-                    // - #[server(rename = "fieldName")]
-
-                    // Rename `server` to `serde`
-                    let attr = Attribute {
-                        meta: match attr.meta {
-                            Meta::Path(path) => Meta::Path(rename_path(
-                                path,
-                                format_ident!("server"),
-                                format_ident!("serde"),
-                            )),
-                            Meta::List(mut list) => {
-                                list.path = rename_path(
-                                    list.path,
-                                    format_ident!("server"),
-                                    format_ident!("serde"),
-                                );
-                                Meta::List(list)
-                            }
-                            Meta::NameValue(mut name_value) => {
-                                name_value.path = rename_path(
-                                    name_value.path,
-                                    format_ident!("server"),
-                                    format_ident!("serde"),
-                                );
-                                Meta::NameValue(name_value)
-                            }
-                        },
-                        ..attr
-                    };
-
-                    let args = attr.parse_args::<Meta>()?;
-                    match args {
-                        // #[server(default)]
-                        Meta::Path(path) if path.is_ident("default") => Ok(attr.clone()),
-                        // #[server(flatten)]
-                        Meta::Path(path) if path.is_ident("flatten") => Ok(attr.clone()),
-                        // #[server(default = "value")]
-                        Meta::NameValue(name_value) if name_value.path.is_ident("default") => {
-                            Ok(attr.clone())
-                        }
-                        // #[server(skip)]
-                        Meta::Path(path) if path.is_ident("skip") => Ok(attr.clone()),
-                        // #[server(rename = "value")]
-                        Meta::NameValue(name_value) if name_value.path.is_ident("rename") => {
-                            Ok(attr.clone())
-                        }
-                        _ => Err(Error::new(
-                            attr.span(),
-                            "Unrecognized #[server] attribute, expected \
-                             #[server(default)] or #[server(rename = \
-                             \"fieldName\")]",
-                        )),
-                    }
-                } else if attr.path().is_ident("doc") {
-                    // Allow #[doc = "documentation"]
-                    Ok(attr.clone())
-                } else if attr.path().is_ident("allow") {
-                    // Allow #[allow(...)]
-                    Ok(attr.clone())
-                } else if attr.path().is_ident("deny") {
-                    // Allow #[deny(...)]
-                    Ok(attr.clone())
-                } else if attr.path().is_ident("ignore") {
-                    // Allow #[ignore]
-                    Ok(attr.clone())
-                } else {
-                    Err(Error::new(
-                        attr.span(),
-                        "Unrecognized attribute, expected #[server(...)]",
-                    ))
-                }
-            })
-            .collect::<Result<Vec<_>>>()?;
-        arg.attrs = vec![];
-        Ok(ServerFnArg {
-            arg,
-            server_fn_attributes,
         })
     }
 }
