@@ -29,7 +29,9 @@
 //! };
 //!```
 
-use crate::renderer::{BOOL_ATTRS, ssr_attr_name, str_truthy};
+use crate::renderer::{
+    BOOL_ATTRS, escape_html_text, ssr_attr_name, str_truthy, write_escaped_html_text,
+};
 use dioxus_vdom::{StaticElement, StaticText, VNode, VNodeChild};
 use std::{fmt::Write, ops::AddAssign};
 
@@ -110,6 +112,9 @@ pub(crate) enum Segment {
     },
     /// A marker for where to insert a dynamic inner html
     InnerHtmlMarker,
+    /// Check at render time whether the first rendered character of a raw text
+    /// element (`pre`, `textarea`, `listing`) is `\n` and emit a compensating `\n`.
+    CompensateLeadingNewline,
 }
 
 impl std::fmt::Write for StringChain {
@@ -253,9 +258,13 @@ fn from_template_element(
         // leading newline whenever the content starts with one, so it round-trips.
         // Without this a leading `\n` is silently lost on standalone SSR and
         // desyncs the markerless hydration walk (which reconstructs text-node
-        // offsets by length). See dioxus#5548.
-        if raw_text_strips_leading_newline(element) {
-            writeln!(chain)?;
+        // offsets by length). See dioxus#5548 and dioxus#6194.
+        if matches!(tag, "pre" | "textarea" | "listing") {
+            match raw_text_leading_newline_state(element) {
+                LeadingNewlineState::StaticNewline => writeln!(chain)?,
+                LeadingNewlineState::Dynamic => *chain += Segment::CompensateLeadingNewline,
+                LeadingNewlineState::None => {}
+            }
         }
 
         from_template_children(element, escape_text, chain)?;
@@ -274,11 +283,7 @@ fn from_template_text(
     match escape_text {
         // If we know this is statically escaped we can just write it out
         EscapeText::Escape => {
-            write!(
-                chain,
-                "{}",
-                askama_escape::escape(text, askama_escape::Html)
-            )?;
+            write_escaped_html_text(chain, text)?;
         }
         // If we know this is statically not escaped we can just write it out
         EscapeText::NoEscape => {
@@ -292,7 +297,7 @@ fn from_template_text(
                 renderer_if_escaped: false,
             };
             *chain += Segment::PreRenderedMaybeEscaped {
-                value: askama_escape::escape(text, askama_escape::Html).to_string(),
+                value: escape_html_text(text),
                 renderer_if_escaped: true,
             };
         }
@@ -311,18 +316,33 @@ fn emit_dynamic_attrs(element: StaticElement<'_>, chain: &mut StringChain) -> bo
     has_dyn_attrs
 }
 
-/// Whether `element` is a "raw text" element (`pre`, `textarea`, `listing`)
-/// whose first child is static text starting with a newline, so SSR must emit a
-/// compensating leading newline (see the call site and dioxus#5548).
-///
-/// Only static leading text is handled; a dynamic first child whose runtime
-/// value begins with `\n` is not compensated (it would need a render-time check).
-fn raw_text_strips_leading_newline(element: StaticElement<'_>) -> bool {
-    matches!(element.tag(), "pre" | "textarea" | "listing")
-        && matches!(
-            element.children().next(),
-            Some(VNodeChild::Text(text)) if text.text().starts_with('\n')
-        )
+enum LeadingNewlineState {
+    StaticNewline,
+    Dynamic,
+    None,
+}
+
+/// Inspect a `pre`, `textarea`, or `listing` element's template children to see
+/// whether SSR must emit a compensating leading newline (see dioxus#5548 and
+/// dioxus#6194).
+fn raw_text_leading_newline_state(element: StaticElement<'_>) -> LeadingNewlineState {
+    for child in element.children() {
+        match child {
+            VNodeChild::Text(text) => {
+                if text.text().is_empty() {
+                    continue;
+                }
+                return if text.text().starts_with('\n') {
+                    LeadingNewlineState::StaticNewline
+                } else {
+                    LeadingNewlineState::None
+                };
+            }
+            VNodeChild::Element(_) => return LeadingNewlineState::None,
+            VNodeChild::Dynamic(_) => return LeadingNewlineState::Dynamic,
+        }
+    }
+    LeadingNewlineState::None
 }
 
 fn tag_is_self_closing(tag: &str) -> bool {
