@@ -552,7 +552,11 @@ pub mod req_from {
 
                 let out = serde_json::from_slice::<In>(bytes)
                     .map(map)
-                    .map_err(|e| ServerFnError::from(e).into_response())?;
+                    .map_err(|e| {
+                        let mut response = ServerFnError::Args(e.to_string()).into_response();
+                        *response.status_mut() = StatusCode::BAD_REQUEST;
+                        response
+                    })?;
 
                 Ok((out, headers))
             }
@@ -626,6 +630,33 @@ mod extract_request_tests {
             let response = result
                 .expect_err("incomplete body should bubble as an HTTP error instead of panicking");
             assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        });
+    }
+
+    #[test]
+    fn invalid_json_arguments_return_bad_request() {
+        #[derive(Debug, Deserialize)]
+        struct Args {
+            value: u32,
+        }
+
+        futures::executor::block_on(async {
+            for body in ["{", "{}"] {
+                let request = http::Request::builder()
+                    .method("POST")
+                    .uri("/")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .unwrap();
+                let (parts, body) = request.into_parts();
+                let state = FullstackContext::new(parts.clone());
+                let encoder = ServerFnEncoder::<Args, (u32,)>::new();
+                let result: Result<((u32,), http::HeaderMap), _> = (&&&&&&&&&&encoder)
+                    .extract_axum(state, Request::from_parts(parts, body), |args| (args.value,))
+                    .await;
+
+                assert_eq!(result.unwrap_err().status(), StatusCode::BAD_REQUEST);
+            }
         });
     }
 }
