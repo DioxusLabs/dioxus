@@ -473,7 +473,14 @@ impl RenderedElementBacking for NodeHandle {
             drop(doc);
             return self.node_not_exist_err();
         }
-        doc.resolve_at_frame_time();
+        // Flush pending styles (without running layout/paint) so newly triggered animations
+        // are visible while leaving layout/paint damage intact for the next frame.
+        doc.handle_messages();
+        if !doc.has_pending_critical_resources() {
+            let _ = doc.stylist_device();
+            let now = (doc.frame_time() - doc.time_origin()).as_secs_f64();
+            doc.resolve_stylist(now);
+        }
         if !doc.has_active_animations(self.node_id) {
             return Box::pin(async { Ok(()) });
         }
