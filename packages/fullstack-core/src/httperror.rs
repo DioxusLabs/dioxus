@@ -220,3 +220,30 @@ impl HttpError {
         resp
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn into_http_response_with_message() {
+        let resp = HttpError::new(StatusCode::FORBIDDEN, "no access").into_http_response();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            resp.headers()[http::header::CONTENT_TYPE],
+            "text/plain; charset=utf-8"
+        );
+        assert_eq!(resp.body(), "no access");
+    }
+
+    #[test]
+    fn into_http_response_without_message() {
+        let resp = HttpError {
+            status: StatusCode::NOT_FOUND,
+            message: None,
+        }
+        .into_http_response();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert_eq!(resp.body(), "Not Found");
+    }
+}

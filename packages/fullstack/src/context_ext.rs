@@ -31,7 +31,7 @@ impl FullstackContextExt for FullstackContext {
                 )
             });
 
-            let parts = this.parts_mut().clone();
+            let parts = this.parts().clone();
             let request = axum::extract::Request::from_parts(parts, Default::default());
             let response = match T::from_request(request, &this).await {
                 Ok(res) => return Ok(res),
@@ -39,12 +39,16 @@ impl FullstackContextExt for FullstackContext {
             };
 
             let (parts, body) = response.into_parts();
-            let body = axum::body::to_bytes(body, usize::MAX)
-                .await
-                .unwrap_or_default();
-            Err(ServerFnError::from_http_response(
-                http::Response::from_parts(parts, body),
-            ))
+            match axum::body::to_bytes(body, usize::MAX).await {
+                Ok(body) => Err(ServerFnError::from_http_response(
+                    http::Response::from_parts(parts, body),
+                )),
+                Err(_) => Err(ServerFnError::ServerError {
+                    message: parts.status.canonical_reason().unwrap_or("").to_string(),
+                    code: parts.status.as_u16(),
+                    details: None,
+                }),
+            }
         }
     }
 }

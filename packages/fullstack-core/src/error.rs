@@ -123,10 +123,10 @@ impl ServerFnError {
                 };
                 (status, body)
             }
-            other => (
-                StatusCode::from(other.clone()),
-                serde_json::json!({ "error": other.to_string() }),
-            ),
+            other => {
+                let body = serde_json::json!({ "error": other.to_string() });
+                (StatusCode::from(other), body)
+            }
         };
 
         let mut resp = http::Response::new(body.to_string());
@@ -271,5 +271,87 @@ impl RequestError {
             RequestError::Status(_, code) => Some(*code),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_error_into_http_response() {
+        let resp = ServerFnError::ServerError {
+            message: "not found".into(),
+            code: 404,
+            details: Some(serde_json::json!({ "id": 1 })),
+        }
+        .into_http_response();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            resp.headers()[http::header::CONTENT_TYPE],
+            "application/json"
+        );
+        let body: serde_json::Value = serde_json::from_str(resp.body()).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({ "error": "not found", "details": { "id": 1 } })
+        );
+    }
+
+    #[test]
+    fn other_error_into_http_response() {
+        let err = ServerFnError::Deserialization("bad json".into());
+        let message = err.to_string();
+        let resp = err.into_http_response();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            resp.headers()[http::header::CONTENT_TYPE],
+            "application/json"
+        );
+        let body: serde_json::Value = serde_json::from_str(resp.body()).unwrap();
+        assert_eq!(body, serde_json::json!({ "error": message }));
+    }
+
+    #[test]
+    fn invalid_code_into_http_response() {
+        let resp = ServerFnError::ServerError {
+            message: "oops".into(),
+            code: 1000,
+            details: None,
+        }
+        .into_http_response();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn from_http_response() {
+        let resp = http::Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .body("missing field")
+            .unwrap();
+        assert_eq!(
+            ServerFnError::from_http_response(resp),
+            ServerFnError::ServerError {
+                message: "missing field".into(),
+                code: 400,
+                details: None,
+            }
+        );
+    }
+
+    #[test]
+    fn from_http_response_invalid_utf8() {
+        let resp = http::Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .body(vec![0xff, 0xfe])
+            .unwrap();
+        assert_eq!(
+            ServerFnError::from_http_response(resp),
+            ServerFnError::ServerError {
+                message: "Unauthorized".into(),
+                code: 401,
+                details: None,
+            }
+        );
     }
 }

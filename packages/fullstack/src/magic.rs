@@ -749,7 +749,10 @@ mod resp {
                 Err(errr) => {
                     // The `WithHttpError` trait emits ServerFnErrors so we can downcast them here
                     // to create richer responses.
-                    let payload = match errr.downcast_ref::<ServerFnError>() {
+                    let server_fn_err = errr
+                        .downcast_ref::<ServerFnError>()
+                        .or_else(|| errr.downcast_ref::<crate::ServerError>().map(|err| &err.0));
+                    let payload = match server_fn_err {
                         Some(ServerFnError::ServerError {
                             message,
                             code,
@@ -801,6 +804,10 @@ mod resp {
                 Err(errr) => {
                     // The `WithHttpError` trait emits ServerFnErrors so we can downcast them here
                     // to create richer responses.
+                    let errr = match errr.downcast::<crate::ServerError>() {
+                        Ok(err) => anyhow::Error::from(err.0),
+                        Err(err) => err,
+                    };
                     let payload = match errr.downcast::<ServerFnError>() {
                         Ok(ServerFnError::ServerError {
                             message,

@@ -100,6 +100,11 @@ impl FullstackContext {
         lock.current_status
     }
 
+    /// Access the http request parts.
+    pub fn parts(&self) -> parking_lot::RwLockReadGuard<'_, http::request::Parts> {
+        self.request_headers.read()
+    }
+
     /// Access the http request parts mutably. This will allow you to modify headers and other parts of the request.
     pub fn parts_mut(&self) -> parking_lot::RwLockWriteGuard<'_, http::request::Parts> {
         self.request_headers.write()
