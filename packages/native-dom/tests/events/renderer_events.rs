@@ -24,6 +24,47 @@ fn queue_event(doc: &mut DioxusDocument, target: NodeId, data: DomEventData) {
 }
 
 #[test]
+fn dioxus_onchange_bubbles_for_checkbox_and_radio_value_changes() {
+    fn app() -> Element {
+        let mut values = use_signal(Vec::<String>::new);
+        rsx! {
+            div {
+                onchange: move |event| values.push(event.value()),
+                input { id: "checkbox", r#type: "checkbox" }
+                input { id: "radio", r#type: "radio", name: "group" }
+                input { id: "disabled", r#type: "checkbox", disabled: true }
+            }
+            output { id: "values", {values().join(", ")} }
+        }
+    }
+
+    let mut doc = component(app);
+    for (selector, expected) in [
+        ("#checkbox", "true"),
+        ("#checkbox", "true, false"),
+        ("#radio", "true, false, true"),
+        ("#radio", "true, false, true"),
+        ("#disabled", "true, false, true"),
+    ] {
+        let target = node(&doc.inner(), selector);
+        let pointer = doc
+            .inner()
+            .get_node(target)
+            .unwrap()
+            .synthetic_click_event_data(Default::default());
+        queue_event(&mut doc, target, DomEventData::Click(pointer));
+        doc.poll(None);
+
+        let base = doc.inner();
+        let seen = base
+            .get_node(node(&base, "#values"))
+            .unwrap()
+            .text_content();
+        assert_eq!(seen, expected, "{selector}");
+    }
+}
+
+#[test]
 fn dioxus_receives_auxclick_and_css_event_data() {
     fn app() -> Element {
         let mut button = use_signal(|| None);
