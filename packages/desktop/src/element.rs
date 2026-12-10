@@ -203,6 +203,30 @@ impl RenderedElementBacking for DesktopElement {
     ) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
         self.query_pointer_capture("releasePointerCapture", pointer_id)
     }
+
+    fn await_all_animations(&self) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        let script = format!(
+            "return window.interpreter.awaitAllAnimations({});",
+            self.id.raw()
+        );
+        let Some(webview) = self.webview.upgrade() else {
+            return Box::pin(async {
+                Err(MountedError::OperationFailed(Box::new(
+                    DesktopQueryError::FailedToQuery,
+                )))
+            });
+        };
+        let query = self.query.new_query::<bool>(&script, webview).resolve();
+        Box::pin(async move {
+            match query.await {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(MountedError::OperationFailed(Box::new(
+                    DesktopQueryError::FailedToQuery,
+                ))),
+                Err(err) => Err(MountedError::OperationFailed(Box::new(err))),
+            }
+        })
+    }
 }
 
 #[derive(Debug)]
