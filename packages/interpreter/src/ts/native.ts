@@ -276,6 +276,19 @@ export class NativeInterpreter extends JSChannel_ {
     }
   }
 
+  async awaitAllAnimations(id: NodeId): Promise<boolean> {
+    const node = this.nodes[id];
+    if (!(node instanceof Element)) {
+      return false;
+    }
+    if (typeof node.getAnimations === "function") {
+      await Promise.allSettled(
+        node.getAnimations().map((animation) => animation.finished)
+      );
+    }
+    return true;
+  }
+
   // Windows drag-n-drop fix code. Called by wry drag-n-drop handler over the event loop.
   handleWindowsDragDrop() {
     // @ts-ignore
