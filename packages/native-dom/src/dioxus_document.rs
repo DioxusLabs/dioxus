@@ -371,10 +371,12 @@ impl EventHandler for DioxusEventHandler<'_> {
                 Some(wrap_event_data(BlitzKeyboardData(kevent.clone())))
             }
 
-            DomEventData::Input(data) => Some(wrap_event_data(NativeFormData {
-                value: data.value.clone(),
-                values: vec![],
-            })),
+            DomEventData::Input(data) | DomEventData::Change(data) => {
+                Some(wrap_event_data(NativeFormData {
+                    value: data.value.clone(),
+                    values: vec![],
+                }))
+            }
 
             DomEventData::Submit(data) => {
                 let entries = doc

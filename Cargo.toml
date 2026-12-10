@@ -204,12 +204,12 @@ const-serialize-macro = { path = "packages/const-serialize-macro", version = "=0
 warnings = { version = "0.2.1" }
 
 # blitz / native
-blitz-dom = { git = "https://github.com/DioxusLabs/blitz", branch = "main", default-features = false }
-blitz-net = { git = "https://github.com/DioxusLabs/blitz", branch = "main" }
-blitz-html = { git = "https://github.com/DioxusLabs/blitz", branch = "main" }
-blitz-paint = { git = "https://github.com/DioxusLabs/blitz", branch = "main" }
-blitz-traits = { git = "https://github.com/DioxusLabs/blitz", branch = "main" }
-blitz-shell = { git = "https://github.com/DioxusLabs/blitz", branch = "main", default-features = false }
+blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "10fb8577a157a52f9e163da4edc4b06526696536", default-features = false }
+blitz-net = { git = "https://github.com/DioxusLabs/blitz", rev = "10fb8577a157a52f9e163da4edc4b06526696536" }
+blitz-html = { git = "https://github.com/DioxusLabs/blitz", rev = "10fb8577a157a52f9e163da4edc4b06526696536" }
+blitz-paint = { git = "https://github.com/DioxusLabs/blitz", rev = "10fb8577a157a52f9e163da4edc4b06526696536" }
+blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "10fb8577a157a52f9e163da4edc4b06526696536" }
+blitz-shell = { git = "https://github.com/DioxusLabs/blitz", rev = "10fb8577a157a52f9e163da4edc4b06526696536", default-features = false }
 peniko = { version = "0.6.1", default-features = false }
 anyrender = { version = "0.16.0" }
 anyrender_vello = { version = "0.17.0" }
