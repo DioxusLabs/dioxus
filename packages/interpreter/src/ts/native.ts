@@ -163,9 +163,7 @@ export class NativeInterpreter extends JSChannel_ {
 
   fetchAgainstHost(path: string, data: { [key: string]: any }): Promise<Response> {
     let encoded_data = new TextEncoder().encode(JSON.stringify(data));
-    const base64data = btoa(
-      String.fromCharCode.apply(null, Array.from(encoded_data))
-    );
+    const base64data = btoa(bytesToBinaryString(encoded_data));
 
     return fetch(`${this.baseUri}/${path}`, {
       method: "GET",
@@ -583,12 +581,24 @@ function handleVirtualdomEventSync(
   //
   // the issue here isn't that big, tbh, but there's a small chance we lose the event due to header max size (16k per header, 32k max)
   const contents_bytes = new TextEncoder().encode(contents);
-  const contents_base64 = btoa(String.fromCharCode.apply(null, contents_bytes));
+  const contents_base64 = btoa(bytesToBinaryString(contents_bytes));
   xhr.setRequestHeader("dioxus-data", contents_base64);
   xhr.send();
 
   // Deserialize the response, and then prevent the default/capture the event if the virtualdom wants to
   return JSON.parse(xhr.responseText);
+}
+
+function bytesToBinaryString(bytes: Uint8Array): string {
+  const chunkSize = 8192;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(
+      null,
+      bytes.subarray(i, i + chunkSize) as unknown as number[]
+    );
+  }
+  return binary;
 }
 
 function getTargetId(target: EventTarget): NodeId | null {
