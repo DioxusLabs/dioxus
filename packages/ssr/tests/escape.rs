@@ -247,3 +247,91 @@ fn escape_dynamic_component_fragment_div() {
         "<div>body { font-family: &#34;sans-serif&#34;; }</div>"
     );
 }
+
+#[test]
+fn escape_static_cr_in_text() {
+    fn app() -> Element {
+        rsx! {
+            span { "a\r\nb" }
+        }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    dom.rebuild_in_place();
+
+    assert_eq!(dioxus_ssr::render(&dom), "<span>a&#13;\nb</span>");
+}
+
+#[test]
+fn escape_dynamic_cr_in_text() {
+    fn app() -> Element {
+        let a = "\r\n";
+        let b = "b";
+        rsx! {
+            span { "{a}" "{b}" }
+        }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    dom.rebuild_in_place();
+
+    assert_eq!(dioxus_ssr::render(&dom), "<span>&#13;\nb</span>");
+}
+
+#[test]
+fn don_t_escape_cr_in_script_or_style() {
+    fn app() -> Element {
+        let js = "var x = 1;\r\n";
+        rsx! {
+            script { "{js}" }
+            style { "body {{ color: red; }}\r\n" }
+        }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    dom.rebuild_in_place();
+
+    assert_eq!(
+        dioxus_ssr::render(&dom),
+        "<script>var x = 1;\r\n</script><style>body { color: red; }\r\n</style>"
+    );
+}
+
+#[test]
+fn compensate_dynamic_leading_newline_in_raw_text_elements() {
+    #[component]
+    fn LeadingNewline() -> Element {
+        let text = "\nfrom_comp";
+        rsx! { "{text}" }
+    }
+
+    fn app() -> Element {
+        let nl = "\nhello";
+        let empty = "";
+        let crlf = "\r\nhello";
+        let plain = "hello";
+        rsx! {
+            pre { "{nl}" }
+            textarea { "{nl}" }
+            pre { "{empty}" "{nl}" }
+            pre { LeadingNewline {} }
+            pre { "{crlf}" }
+            pre { "{plain}" }
+        }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    dom.rebuild_in_place();
+
+    assert_eq!(
+        dioxus_ssr::render(&dom),
+        concat!(
+            "<pre>\n\nhello</pre>",
+            "<textarea>\n\nhello</textarea>",
+            "<pre>\n\nhello</pre>",
+            "<pre>\n\nfrom_comp</pre>",
+            "<pre>&#13;\nhello</pre>",
+            "<pre>hello</pre>",
+        )
+    );
+}
