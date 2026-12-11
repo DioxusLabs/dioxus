@@ -1,6 +1,7 @@
 use super::cache::Segment;
 use crate::cache::StringCache;
 
+pub(crate) use dioxus_html::BOOL_ATTRS;
 use dioxus_vdom::{
     Attribute, AttributeValue, DynamicNode, Element, MountedVNode, ScopeId, Template, VirtualDom,
 };
@@ -309,37 +310,6 @@ fn empty_render_works() {
     let out = renderer.render(&dom);
     assert_eq!(out, "");
 }
-
-pub(crate) const BOOL_ATTRS: &[&str] = &[
-    "allowfullscreen",
-    "allowpaymentrequest",
-    "async",
-    "autofocus",
-    "autoplay",
-    "checked",
-    "controls",
-    "default",
-    "defer",
-    "disabled",
-    "formnovalidate",
-    "hidden",
-    "inert",
-    "ismap",
-    "itemscope",
-    "loop",
-    "multiple",
-    "muted",
-    "nomodule",
-    "novalidate",
-    "open",
-    "playsinline",
-    "readonly",
-    "required",
-    "reversed",
-    "selected",
-    "truespeed",
-    "webkitdirectory",
-];
 
 pub(crate) fn str_truthy(value: &str) -> bool {
     !value.is_empty() && value != "0" && value.to_lowercase() != "false"
