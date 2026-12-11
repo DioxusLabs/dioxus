@@ -12,6 +12,7 @@ use crate::opt::{
     js::hash_js,
 };
 use manganis::{AssetOptions, BundledAsset};
+use manganis_core::create_module_hash;
 
 /// The opaque hash type manganis uses to identify assets. Each time an asset or asset options change, this hash will
 /// change. This hash is included in the URL of the bundled asset for cache busting.
@@ -75,9 +76,15 @@ pub(crate) fn hash_file_with_options(
             hash_js(options, source, hasher)?;
         }
 
+        // Css modules scope their class names with a hash of the source path, so the processed
+        // output changes when the file moves even if its contents don't
+        ResolvedAssetType::CssModule(_) => {
+            hasher.write(create_module_hash(source).as_bytes());
+            hash_file_contents(source, hasher)?;
+        }
+
         // Otherwise, we can just hash the file contents
-        ResolvedAssetType::CssModule(_)
-        | ResolvedAssetType::Css(_)
+        ResolvedAssetType::Css(_)
         | ResolvedAssetType::Image(_)
         | ResolvedAssetType::Json
         | ResolvedAssetType::File => {
@@ -178,5 +185,32 @@ pub(crate) fn add_hash_to_asset(asset: &mut BundledAsset) {
         Err(err) => {
             tracing::error!("Failed to hash asset {source}: {err}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn css_module_hash_depends_on_source_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let css = ".button { color: red; }";
+        let old = dir.path().join("old/style.css");
+        let new = dir.path().join("new/style.css");
+        for path in [&old, &new] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, css).unwrap();
+        }
+
+        let options = AssetOptions::css_module().into_asset_options();
+        let old_hash = AssetHash::hash_file_contents(&options, &old).unwrap();
+        let new_hash = AssetHash::hash_file_contents(&options, &new).unwrap();
+        assert_ne!(old_hash.bytes(), new_hash.bytes());
+
+        let options = AssetOptions::css().into_asset_options();
+        let old_hash = AssetHash::hash_file_contents(&options, &old).unwrap();
+        let new_hash = AssetHash::hash_file_contents(&options, &new).unwrap();
+        assert_eq!(old_hash.bytes(), new_hash.bytes());
     }
 }
