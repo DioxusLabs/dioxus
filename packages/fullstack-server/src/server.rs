@@ -47,6 +47,11 @@ pub trait DioxusRouterExt {
     /// Serves the Dioxus application. This will serve a complete server side rendered application.
     /// This will serve static assets, server render the application, register server functions, and integrate with hot reloading.
     ///
+    /// Axum middleware layers only wrap routes that were registered before the
+    /// layer was added. Call `axum::Router::layer` after this method (and after
+    /// any other routes the middleware should wrap) so server function requests
+    /// pass through the layer.
+    ///
     /// # Example
     /// ```rust, no_run
     /// # #![allow(non_snake_case)]
