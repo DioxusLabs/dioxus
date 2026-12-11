@@ -16,6 +16,7 @@ mod contexts;
 mod dioxus_application;
 mod dioxus_renderer;
 mod event_handlers;
+mod history;
 mod hooks;
 mod link_handler;
 mod shortcut;
@@ -213,7 +214,8 @@ pub fn launch_cfg_with_props<P: Clone + 'static, M: 'static>(
     #[cfg(not(feature = "html"))]
     let html_parser_provider = None;
 
-    let navigation_provider = Some(Arc::new(DioxusNativeNavigationProvider) as _);
+    let navigation_provider =
+        Some(Arc::new(DioxusNativeNavigationProvider::new(proxy.clone())) as _);
 
     // Create document + window from the baked virtualdom
     let doc = DioxusDocument::new(
