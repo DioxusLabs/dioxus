@@ -3959,6 +3959,7 @@ dependencies = [
  "dioxus-rsx",
  "html_parser",
  "htmlentity",
+ "htmlize",
  "pretty_assertions",
  "proc-macro2",
  "quote",
@@ -7271,6 +7272,19 @@ dependencies = [
  "anyhow",
  "lazy_static",
  "thiserror 1.0.69",
+]
+
+[[package]]
+name = "htmlize"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e815d50d9e411ba2690d730e6ec139c08260dddb756df315dbd16d01a587226"
+dependencies = [
+ "memchr",
+ "pastey 0.1.1",
+ "phf 0.13.1",
+ "phf_codegen 0.13.1",
+ "serde_json",
 ]
 
 [[package]]
