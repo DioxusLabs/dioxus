@@ -4069,6 +4069,8 @@ dependencies = [
  "dioxus-stores-visibility-helper",
  "dioxus-vdom",
  "generational-box",
+ "tracing",
+ "tracing-subscriber",
  "trybuild",
 ]
 
