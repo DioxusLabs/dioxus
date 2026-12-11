@@ -147,7 +147,7 @@ pub fn option_asset(input: TokenStream) -> TokenStream {
 ///
 /// The macro collects all class selectors in your CSS file and transforms them to be globally unique
 /// by appending a hash. For example, `.myClass` becomes `.myClass-a1b2c3` where `a1b2c3` is a hash
-/// of the file path.
+/// of the file contents.
 ///
 /// Class names are converted to snake_case for the Rust constants. For example:
 /// - `.fooBar` becomes `Styles::foo_bar`
