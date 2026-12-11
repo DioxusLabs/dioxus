@@ -32,6 +32,9 @@ use syn::{
 pub struct Component {
     pub name: syn::Path,
     pub generics: Option<AngleBracketedGenericArguments>,
+    /// The fields as written by the user, used for lossless formatting (autofmt)
+    pub raw_fields: Vec<Attribute>,
+    /// The fields after merging repeated `class` fields, used for codegen and hot reload
     pub fields: Vec<Attribute>,
     pub spreads: Vec<Spread>,
     pub brace: Option<token::Brace>,
@@ -60,6 +63,7 @@ impl Parse for Component {
             children: TemplateBody::new(children),
             name,
             generics,
+            raw_fields: fields.clone(),
             fields,
             brace: Some(brace),
             spreads,
@@ -69,6 +73,7 @@ impl Parse for Component {
         // We've received a valid rsx block, but it's not necessarily a valid component
         // validating it will dump diagnostics into the output
         component.validate_component_path();
+        component.merge_class_fields();
         component.validate_fields();
         component.validate_component_spread();
 
@@ -181,6 +186,39 @@ impl Component {
             .iter()
             .find(|attr| attr.name.is_likely_key())
             .map(|attr| &attr.value)
+    }
+
+    /// Merge repeated `class` fields into one, like repeated `class` attributes on elements.
+    ///
+    /// The merged field takes the position of the first `class` field. Every other repeated
+    /// name is left for `validate_fields` to report.
+    fn merge_class_fields(&mut self) {
+        let is_class = |attr: &Attribute| {
+            matches!(&attr.name, AttributeName::BuiltIn(name) if name == "class")
+        };
+
+        let class_fields = self
+            .fields
+            .iter()
+            .filter(|attr| is_class(attr))
+            .collect::<Vec<_>>();
+        if class_fields.len() < 2 {
+            return;
+        }
+
+        let merged = Element::merge_same_name_attributes(&class_fields, &mut self.diagnostics);
+
+        let mut merged = Some(merged);
+        self.fields = std::mem::take(&mut self.fields)
+            .into_iter()
+            .filter_map(|attr| {
+                if is_class(&attr) {
+                    merged.take()
+                } else {
+                    Some(attr)
+                }
+            })
+            .collect();
     }
 
     /// Ensure there's no duplicate props - this will be a compile error but we can move it to a
@@ -367,6 +405,7 @@ impl Component {
             name,
             generics,
             brace: None,
+            raw_fields: vec![],
             fields: vec![],
             spreads: vec![],
             children: TemplateBody::new(vec![]),
@@ -537,6 +576,55 @@ mod tests {
         };
 
         let _parsed: syn::Path = syn::parse2(input).unwrap();
+    }
+
+    fn class_fields(component: &Component) -> Vec<&Attribute> {
+        component
+            .fields
+            .iter()
+            .filter(|attr| attr.name.to_string() == "class")
+            .collect()
+    }
+
+    #[test]
+    fn merges_repeated_class_fields() {
+        let input = quote! { Link { class: "a", class: "b", to: "/" } };
+        let component: Component = syn::parse2(input).unwrap();
+
+        assert!(component.diagnostics.is_empty());
+        assert_eq!(class_fields(&component).len(), 1);
+        let names = component
+            .fields
+            .iter()
+            .map(|attr| attr.name.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["class", "to"]);
+        assert!(component.to_token_stream().to_string().contains("\"a b\""));
+    }
+
+    #[test]
+    fn merges_repeated_class_field_with_if() {
+        let input = quote! { Link { class: "a", class: if x { "b" }, to: "/" } };
+        let component: Component = syn::parse2(input).unwrap();
+
+        assert!(component.diagnostics.is_empty());
+        assert_eq!(class_fields(&component).len(), 1);
+    }
+
+    #[test]
+    fn repeated_non_class_field_still_errors() {
+        let input = quote! { Link { foo: 1, foo: 2, to: "/" } };
+        let component: Component = syn::parse2(input).unwrap();
+
+        assert_eq!(component.diagnostics.len(), 1);
+        assert_eq!(
+            component
+                .fields
+                .iter()
+                .filter(|attr| attr.name.to_string() == "foo")
+                .count(),
+            2
+        );
     }
 
     #[test]

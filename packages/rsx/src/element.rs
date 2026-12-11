@@ -165,48 +165,58 @@ impl Element {
                 continue;
             }
 
-            // If there are multiple attributes with the same name, then we need to merge them
-            // This will be done by creating an ifmt attribute that combines all the segments
-            // We might want to throw a diagnostic of trying to merge things together that might not
-            // make a whole lot of sense - like merging two exprs together
-            let mut out = IfmtInput::new(attr.span());
+            let merged = Self::merge_same_name_attributes(&matching_attrs, &mut self.diagnostics);
+            self.merged_attributes.push(merged);
+        }
+    }
 
-            for (idx, matching_attr) in matching_attrs.iter().enumerate() {
-                // If this is the first attribute, then we don't need to add a delimiter
-                if idx != 0 {
-                    // FIXME: I don't want to special case anything - but our delimiter is special cased to a space
-                    // We really don't want to special case anything in the macro, but the hope here is that
-                    // multiline strings can be merged with a space
-                    out.push_raw_str(" ".to_string());
-                }
+    /// Merge several attributes that share a name into a single formatted attribute, joined by a space.
+    ///
+    /// Shared by elements and components (for repeated `class` props).
+    pub(crate) fn merge_same_name_attributes(
+        matching_attrs: &[&Attribute],
+        diagnostics: &mut Diagnostics,
+    ) -> Attribute {
+        let attr = matching_attrs[0];
 
-                // Merge raw literals into the output
-                if let AttributeValue::AttrLiteral(HotLiteral::Fmted(lit)) = &matching_attr.value {
-                    out.push_ifmt(lit.formatted_input.clone());
-                    continue;
-                }
+        // If there are multiple attributes with the same name, then we need to merge them
+        // This will be done by creating an ifmt attribute that combines all the segments
+        // We might want to throw a diagnostic of trying to merge things together that might not
+        // make a whole lot of sense - like merging two exprs together
+        let mut out = IfmtInput::new(attr.span());
 
-                // Merge `if cond { "abc" } else if ...` into the output
-                if let AttributeValue::IfExpr(value) = &matching_attr.value {
-                    out.push_expr(value.quote_as_string(&mut self.diagnostics));
-                    continue;
-                }
-
-                Self::add_merging_non_string_diagnostic(
-                    &mut self.diagnostics,
-                    matching_attr.span(),
-                );
+        for (idx, matching_attr) in matching_attrs.iter().enumerate() {
+            // If this is the first attribute, then we don't need to add a delimiter
+            if idx != 0 {
+                // FIXME: I don't want to special case anything - but our delimiter is special cased to a space
+                // We really don't want to special case anything in the macro, but the hope here is that
+                // multiline strings can be merged with a space
+                out.push_raw_str(" ".to_string());
             }
 
-            let out_lit = HotLiteral::Fmted(out.into());
+            // Merge raw literals into the output
+            if let AttributeValue::AttrLiteral(HotLiteral::Fmted(lit)) = &matching_attr.value {
+                out.push_ifmt(lit.formatted_input.clone());
+                continue;
+            }
 
-            self.merged_attributes.push(Attribute {
-                name: attr.name.clone(),
-                value: AttributeValue::AttrLiteral(out_lit),
-                colon: attr.colon,
-                comma: matching_attrs.last().unwrap().comma,
-                el_name: attr.el_name.clone(),
-            });
+            // Merge `if cond { "abc" } else if ...` into the output
+            if let AttributeValue::IfExpr(value) = &matching_attr.value {
+                out.push_expr(value.quote_as_string(diagnostics));
+                continue;
+            }
+
+            Self::add_merging_non_string_diagnostic(diagnostics, matching_attr.span());
+        }
+
+        let out_lit = HotLiteral::Fmted(out.into());
+
+        Attribute {
+            name: attr.name.clone(),
+            value: AttributeValue::AttrLiteral(out_lit),
+            colon: attr.colon,
+            comma: matching_attrs.last().unwrap().comma,
+            el_name: attr.el_name.clone(),
         }
     }
 
