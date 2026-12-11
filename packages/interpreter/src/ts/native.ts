@@ -366,7 +366,10 @@ export class NativeInterpreter extends JSChannel_ {
 
   handleEvent(event: Event, name: string, bubbles: boolean) {
     const target = event.target!;
-    const element = getTargetId(target)!;
+    const element = getTargetId(target);
+    if (element === null) {
+      return;
+    }
     const contents = serializeEvent(event, target);
 
     // Handle the event on the virtualdom and then preventDefault if it also preventsDefault
