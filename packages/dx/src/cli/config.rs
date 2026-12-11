@@ -79,10 +79,9 @@ impl From<BoolValue> for bool {
 
 impl Config {
     pub(crate) async fn config(self) -> Result<StructuredOutput> {
-        let crate_root = Workspace::crate_root_from_path()?;
         match self {
             Config::Init { name, force } => {
-                let conf_path = crate_root.join("Dioxus.toml");
+                let conf_path = Workspace::crate_root_from_path()?.join("Dioxus.toml");
                 if conf_path.is_file() && !force {
                     tracing::warn!(
                         "config file `Dioxus.toml` already exist, use `--force` to overwrite it."
@@ -100,7 +99,7 @@ impl Config {
                 tracing::info!("{:#?}", workspace.settings);
             }
             Config::CustomHtml {} => {
-                let html_path = crate_root.join("index.html");
+                let html_path = Workspace::crate_root_from_path()?.join("index.html");
                 let mut file = File::create(html_path)?;
                 let content = include_str!("../../assets/web/dev.index.html");
                 file.write_all(content.as_bytes())?;
