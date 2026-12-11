@@ -14,6 +14,44 @@ use super::cursor::HydrationCursor;
 use super::SuspenseMessage;
 use super::suspense::path_to_resolved_suspense_id;
 
+pub(crate) fn initial_hydration_context() -> Result<HydrationContext, String> {
+    #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+        export function get_initial_hydration_data() {
+            const data = window.initial_dioxus_hydration_data;
+            if (typeof data !== "string") return null;
+            const decoded = atob(data);
+            return Uint8Array.from(decoded, (c) => c.charCodeAt(0));
+        }
+        export function get_initial_hydration_debug_types() {
+            return window.initial_dioxus_hydration_debug_types;
+        }
+        export function get_initial_hydration_debug_locations() {
+            return window.initial_dioxus_hydration_debug_locations;
+        }
+    "#)]
+    extern "C" {
+        #[wasm_bindgen(catch)]
+        fn get_initial_hydration_data() -> Result<Option<js_sys::Uint8Array>, wasm_bindgen::JsValue>;
+        fn get_initial_hydration_debug_types() -> Option<Vec<String>>;
+        fn get_initial_hydration_debug_locations() -> Option<Vec<String>>;
+    }
+
+    let data = get_initial_hydration_data()
+        .map_err(|_| "invalid base64".to_string())?
+        .ok_or_else(|| "missing payload or non-string value".to_string())?;
+
+    #[cfg(debug_assertions)]
+    let (debug_types, debug_locations) = (
+        get_initial_hydration_debug_types(),
+        get_initial_hydration_debug_locations(),
+    );
+    #[cfg(not(debug_assertions))]
+    let (debug_types, debug_locations) = (None, None);
+
+    HydrationContext::try_from_serialized(&data.to_vec(), debug_types, debug_locations)
+        .map_err(|err| format!("invalid CBOR: {err}"))
+}
+
 fn children_array(parent: &web_sys::Node) -> js_sys::Array {
     js_sys::Array::from(parent.child_nodes().unchecked_ref())
 }
