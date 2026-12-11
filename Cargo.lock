@@ -3203,6 +3203,7 @@ dependencies = [
  "reqwest",
  "rpm",
  "rustls",
+ "rustls-native-certs",
  "schemars",
  "self-replace",
  "self_update",
