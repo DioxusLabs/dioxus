@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use crate::{VirtualDom, WriteMutations, innerlude::MountId, nodes::VNode};
 
 /// State required for diffing operations.
@@ -35,12 +37,12 @@ impl<'dom, 'ctx, 'writer, 'mutation> DiffState<'dom, 'ctx, 'writer, 'mutation> {
         DiffState {
             dom: &mut *self.dom,
             to: self.to.as_deref_mut().filter(|_| write),
-            context: self.context,
+            context: self.context.clone(),
         }
     }
 
     pub(crate) fn context(&self) -> Option<DiffContext<'ctx>> {
-        self.context
+        self.context.clone()
     }
 
     /// Whether a renderer writer is attached for the current diff.
@@ -98,7 +100,7 @@ impl<'dom, 'ctx, 'writer, 'mutation> DiffState<'dom, 'ctx, 'writer, 'mutation> {
     }
 
     pub(crate) fn enter_context(&mut self, mount: MountId, old: &'ctx VNode, new: &'ctx VNode) {
-        let context = self.context.map_or_else(
+        let context = self.context.as_ref().map_or_else(
             || DiffContext::new(mount, old, new),
             |context| context.enter(mount, old, new),
         );
@@ -119,38 +121,55 @@ impl<'a> DiffFrame<'a> {
     }
 }
 
-/// Diff-local view of the active vnode and its parent while children are being
+/// Diff-local view of the active vnode and its ancestors while children are being
 /// reconciled.
 ///
 /// The committed mount table still points at the old vnode while a same-template frame is being
 /// diffed, so placement resolution needs these temporary old/new pairs to reason about slots inside
-/// the active vnode and sibling order in the active parent.
-#[derive(Clone, Copy)]
+/// the active vnode and sibling order in its parents. Placement can walk up more than one level
+/// (a nested fragment inside a component's children), so every frame still being diffed is kept,
+/// not only the direct parent.
+#[derive(Clone)]
 pub(crate) struct DiffContext<'a> {
     current: DiffFrame<'a>,
-    parent: Option<DiffFrame<'a>>,
+    parents: Option<Rc<ParentFrames<'a>>>,
+}
+
+/// The frames above the current one, innermost first.
+struct ParentFrames<'a> {
+    frame: DiffFrame<'a>,
+    next: Option<Rc<ParentFrames<'a>>>,
 }
 
 impl<'a> DiffContext<'a> {
     pub(crate) fn new(mount: MountId, old: &'a VNode, new: &'a VNode) -> Self {
         Self {
             current: DiffFrame { mount, old, new },
-            parent: None,
+            parents: None,
         }
     }
 
-    pub(crate) fn enter(self, mount: MountId, old: &'a VNode, new: &'a VNode) -> Self {
+    pub(crate) fn enter(&self, mount: MountId, old: &'a VNode, new: &'a VNode) -> Self {
         Self {
             current: DiffFrame { mount, old, new },
-            parent: Some(self.current),
+            parents: Some(Rc::new(ParentFrames {
+                frame: self.current,
+                next: self.parents.clone(),
+            })),
         }
     }
 
-    pub(crate) fn for_mount(self, mount: MountId) -> Option<DiffFrame<'a>> {
+    pub(crate) fn for_mount(&self, mount: MountId) -> Option<DiffFrame<'a>> {
         if self.current.mount == mount {
-            Some(self.current)
-        } else {
-            self.parent.filter(|frame| frame.mount == mount)
+            return Some(self.current);
         }
+        let mut parent = self.parents.as_deref();
+        while let Some(frames) = parent {
+            if frames.frame.mount == mount {
+                return Some(frames.frame);
+            }
+            parent = frames.next.as_deref();
+        }
+        None
     }
 }
