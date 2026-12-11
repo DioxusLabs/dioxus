@@ -1,5 +1,5 @@
 use blitz_shell::{BlitzApplication, BlitzShellProxy, View};
-use dioxus_history::{History, MemoryHistory};
+use dioxus_history::History;
 use dioxus_signals::Signal;
 use dioxus_vdom::{ScopeId, provide_context, try_consume_context};
 use std::rc::Rc;
@@ -17,6 +17,7 @@ use crate::DioxusNativeWindowRenderer;
 use crate::KeyboardShortcut;
 use crate::color_scheme::{ColorScheme, WindowColorScheme};
 use crate::event_handlers::WindowEventHandlers;
+use crate::history::DioxusNativeHistory;
 use crate::{BlitzShellEvent, DioxusDocument, WindowConfig, contexts::DioxusNativeDocument};
 #[cfg(feature = "devtools")]
 use winit::keyboard::{ModifiersState, PhysicalKey};
@@ -41,6 +42,12 @@ pub enum DioxusNativeEvent {
     SetColorScheme {
         window: WindowId,
         scheme: Option<ColorScheme>,
+    },
+
+    /// Navigate a document's history to an in-app route (e.g. from a plain `<a href>` click)
+    Navigate {
+        source_document: usize,
+        route: String,
     },
 }
 
@@ -173,6 +180,25 @@ impl DioxusNativeApplication {
                 }
             }
 
+            DioxusNativeEvent::Navigate {
+                source_document,
+                route,
+            } => {
+                for window in self.inner.windows.values_mut() {
+                    if window.doc.inner().id() == *source_document {
+                        let doc = window.downcast_doc_mut::<DioxusDocument>();
+                        let navigated = doc.vdom.in_scope(ScopeId::ROOT, || {
+                            try_consume_context::<Rc<DioxusNativeHistory>>()
+                                .is_some_and(|history| history.navigate(route.clone()))
+                        });
+                        if navigated {
+                            window.poll();
+                        }
+                        break;
+                    }
+                }
+            }
+
             // Suppress unused variable warning
             #[cfg(not(all(feature = "hot-reload", debug_assertions)))]
             #[allow(unreachable_patterns)]
@@ -239,9 +265,12 @@ impl ApplicationHandler for DioxusNativeApplication {
                 .in_scope(ScopeId::ROOT, move || provide_context(shell_provider));
 
             // Add history
-            let history_provider: Rc<dyn History> = Rc::new(MemoryHistory::default());
-            doc.vdom
-                .in_scope(ScopeId::ROOT, move || provide_context(history_provider));
+            let native_history = Rc::new(DioxusNativeHistory::default());
+            let history_provider: Rc<dyn History> = native_history.clone();
+            doc.vdom.in_scope(ScopeId::ROOT, move || {
+                provide_context(history_provider);
+                provide_context(native_history);
+            });
 
             // Add renderer
             doc.vdom

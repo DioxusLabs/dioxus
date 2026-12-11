@@ -112,6 +112,7 @@ keyboard-types = { workspace = true }
 
 # IO & Networking
 tokio = { workspace = true, features = ["rt"], optional = true }
+url = { workspace = true }
 webbrowser = { workspace = true }
 
 # Other dependencies
