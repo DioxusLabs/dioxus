@@ -41,6 +41,37 @@ test("hydration", async ({ page }) => {
   await expect(mountedDiv).toHaveText("onmounted was called 1 times");
 });
 
+for (const [kind, payload] of [
+  ["missing", undefined],
+  ["invalid base64", "!!!"],
+  ["truncated CBOR", "gQ=="],
+]) {
+  test(`client rendering recovers from ${kind} hydration data`, async ({ page }) => {
+    await page.addInitScript((payload) => {
+      Object.defineProperty(window, "initial_dioxus_hydration_data", {
+        get: () => payload,
+        set: () => {},
+      });
+    }, payload);
+
+    const errors = [];
+    const diagnostics = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error" && message.text().includes("initial hydration data")) {
+        diagnostics.push(message.text());
+      }
+    });
+    await page.goto("http://localhost:3333", { waitUntil: "domcontentloaded" });
+    await expect.poll(() => diagnostics[0] ?? errors[0] ?? "").toContain("initial hydration data");
+    const button = page.locator("button.increment-button");
+    await expect(button).toHaveCount(1);
+    await button.click();
+    await expect(page.locator("#main h1")).toHaveText("hello axum! 12346");
+    expect(errors).toEqual([]);
+  });
+}
+
 test("document elements", async ({ page }) => {
   await page.goto("http://localhost:3333");
   // wait until the meta element is mounted

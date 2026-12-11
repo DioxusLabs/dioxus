@@ -28,15 +28,24 @@ impl HydrationContext {
         debug_types: Option<Vec<String>>,
         debug_locations: Option<Vec<String>>,
     ) -> Self {
-        Self {
+        Self::try_from_serialized(data, debug_types, debug_locations).unwrap()
+    }
+
+    /// Create a hydration context, returning an error if the payload cannot be decoded.
+    pub fn try_from_serialized(
+        data: &[u8],
+        debug_types: Option<Vec<String>>,
+        debug_locations: Option<Vec<String>>,
+    ) -> Result<Self, ciborium::de::Error<std::io::Error>> {
+        Ok(Self {
             #[cfg(feature = "web")]
             suspense_finished: false,
             data: Rc::new(RefCell::new(HTMLData::from_serialized(
                 data,
                 debug_types,
                 debug_locations,
-            ))),
-        }
+            )?)),
+        })
     }
 
     /// Serialize the data in the context to be sent to the client
@@ -215,9 +224,9 @@ impl HTMLData {
         data: &[u8],
         debug_types: Option<Vec<String>>,
         debug_locations: Option<Vec<String>>,
-    ) -> Self {
-        let data = ciborium::from_reader(Cursor::new(data)).unwrap();
-        Self {
+    ) -> Result<Self, ciborium::de::Error<std::io::Error>> {
+        let data = ciborium::from_reader(Cursor::new(data))?;
+        Ok(Self {
             cursor: 1,
             data,
             #[cfg(debug_assertions)]
@@ -232,7 +241,7 @@ impl HTMLData {
                 .into_iter()
                 .map(Some)
                 .collect(),
-        }
+        })
     }
 
     /// Create a new entry in the data that will be sent to the client without inserting any data. Returns an id that can be used to insert data into the entry once it is ready.

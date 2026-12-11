@@ -59,9 +59,6 @@ pub async fn run(mut virtual_dom: VirtualDom, web_config: Config) -> ! {
         virtual_dom.in_scope(ScopeId::ROOT, || dioxus_vdom::provide_context(history));
     }
 
-    #[cfg(feature = "document")]
-    virtual_dom.in_runtime(document::init_document);
-
     let runtime = virtual_dom.runtime();
 
     // If the hydrate feature is enabled, launch the client with hydration enabled
@@ -94,72 +91,58 @@ pub async fn run(mut virtual_dom: VirtualDom, web_config: Config) -> ! {
 
         #[cfg(feature = "hydrate")]
         {
-            use dioxus_fullstack_core::HydrationContext;
+            match hydration::initial_hydration_context() {
+                Ok(server_data) => {
+                    // If the server serialized an error into the root suspense boundary, throw it into the root scope
+                    if let Some(error) = server_data.error_entry().get().ok().flatten() {
+                        virtual_dom.in_runtime(|| {
+                            virtual_dom.runtime().throw_error(ScopeId::APP, error);
+                        });
+                    }
+                    server_data.in_context(|| {
+                        virtual_dom.in_scope(ScopeId::ROOT, || {
+                            // Provide a hydration compatible create error boundary method
+                            dioxus_vdom::provide_create_error_boundary(
+                                dioxus_fullstack_core::init_error_boundary,
+                            );
+                            #[cfg(feature = "document")]
+                            document::init_fullstack_document();
+                        });
+                        // Build the vdom without emitting mutations: the SSR DOM is
+                        // already in place, so hydration binds it afterward.
+                        virtual_dom.rebuild_in_place();
+                    });
 
-            // Get the initial hydration data from the client
-            #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
-                export function get_initial_hydration_data() {
-                    const decoded = atob(window.initial_dioxus_hydration_data);
-                    return Uint8Array.from(decoded, (c) => c.charCodeAt(0))
-                }
-                export function get_initial_hydration_debug_types() {
-                    return window.initial_dioxus_hydration_debug_types;
-                }
-                export function get_initial_hydration_debug_locations() {
-                    return window.initial_dioxus_hydration_debug_locations;
-                }
-            "#)]
-            extern "C" {
-                fn get_initial_hydration_data() -> js_sys::Uint8Array;
-                fn get_initial_hydration_debug_types() -> Option<Vec<String>>;
-                fn get_initial_hydration_debug_locations() -> Option<Vec<String>>;
-            }
-            let hydration_data = get_initial_hydration_data().to_vec();
+                    let rx = websys_dom.rehydrate(&mut virtual_dom).unwrap();
+                    hydration_receiver = Some(rx);
 
-            // If we are running in debug mode, also get the debug types and locations
-            #[cfg(debug_assertions)]
-            let debug_types = get_initial_hydration_debug_types();
-            #[cfg(not(debug_assertions))]
-            let debug_types = None;
-            #[cfg(debug_assertions)]
-            let debug_locations = get_initial_hydration_debug_locations();
-            #[cfg(not(debug_assertions))]
-            let debug_locations = None;
-
-            let server_data =
-                HydrationContext::from_serialized(&hydration_data, debug_types, debug_locations);
-            // If the server serialized an error into the root suspense boundary, throw it into the root scope
-            if let Some(error) = server_data.error_entry().get().ok().flatten() {
-                virtual_dom.in_runtime(|| virtual_dom.runtime().throw_error(ScopeId::APP, error));
-            }
-            server_data.in_context(|| {
-                virtual_dom.in_scope(ScopeId::ROOT, || {
-                    // Provide a hydration compatible create error boundary method
-                    dioxus_vdom::provide_create_error_boundary(
-                        dioxus_fullstack_core::init_error_boundary,
+                    #[cfg(feature = "mounted")]
+                    {
+                        // Flush any mounted events that were queued up while hydrating
+                        websys_dom.flush_queued_mounted_events();
+                    }
+                }
+                Err(error) => {
+                    web_sys::console::error_1(
+                        &format!(
+                            "Unable to load initial hydration data ({error}); rendering on the client."
+                        )
+                        .into(),
                     );
-                    #[cfg(feature = "document")]
-                    document::init_fullstack_document();
-                });
-                // Build the vdom without emitting mutations: the SSR DOM is
-                // already in place, so hydration binds it afterward.
-                virtual_dom.rebuild_in_place();
-            });
-
-            let rx = websys_dom.rehydrate(&mut virtual_dom).unwrap();
-            hydration_receiver = Some(rx);
-
-            #[cfg(feature = "mounted")]
-            {
-                // Flush any mounted events that were queued up while hydrating
-                websys_dom.flush_queued_mounted_events();
+                    websys_dom.root.set_text_content(None);
+                }
             }
         }
         #[cfg(not(feature = "hydrate"))]
         {
             panic!("Hydration is not enabled. Please enable the `hydrate` feature.");
         }
-    } else {
+    }
+
+    if hydration_receiver.is_none() {
+        #[cfg(feature = "document")]
+        virtual_dom.in_runtime(document::init_document);
+
         virtual_dom.rebuild(&mut websys_dom);
 
         websys_dom.flush_edits();

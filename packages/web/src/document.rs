@@ -81,20 +81,14 @@ fn init_document_with(document: impl FnOnce(), history: impl FnOnce()) {
 
 /// Provides the Document through [`dioxus_vdom::provide_context`].
 pub fn init_document() {
-    // If hydrate is enabled, we add the FullstackWebDocument with the initial hydration data
-    #[cfg(not(feature = "hydrate"))]
-    {
-        use dioxus_history::provide_history_context;
-
-        init_document_with(
-            || {
-                provide_context(Rc::new(WebDocument) as Rc<dyn Document>);
-            },
-            || {
-                provide_history_context(Rc::new(WebHistory::default()));
-            },
-        );
-    }
+    init_document_with(
+        || {
+            provide_context(Rc::new(WebDocument) as Rc<dyn Document>);
+        },
+        || {
+            dioxus_history::provide_history_context(Rc::new(WebHistory::default()));
+        },
+    );
 }
 
 #[cfg(feature = "hydrate")]
