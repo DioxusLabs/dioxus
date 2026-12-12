@@ -48,10 +48,22 @@ pub(crate) fn process_css_module(
     source: &Path,
     output_path: &Path,
 ) -> anyhow::Result<()> {
+    let css = compile_css_module(css_options, source)?;
+    std::fs::write(output_path, css).with_context(|| {
+        format!(
+            "Failed to write css module to output location: {}",
+            output_path.display()
+        )
+    })
+}
+
+pub(crate) fn compile_css_module(
+    css_options: &CssModuleAssetOptions,
+    source: &Path,
+) -> anyhow::Result<String> {
     let css = std::fs::read_to_string(source)?;
 
-    // Collect the file hash name.
-    let mut src_name = source
+    source
         .file_name()
         .and_then(|x| x.to_str())
         .ok_or_else(|| {
@@ -66,10 +78,7 @@ pub(crate) fn process_css_module(
                 "Css module file `{}` should end with a `.css` suffix.",
                 source.display(),
             )
-        })?
-        .to_string();
-
-    src_name.push('-');
+        })?;
 
     let hash = create_module_hash(source);
     let css = transform_css(css.as_str(), hash.as_str()).map_err(|error| {
@@ -97,14 +106,7 @@ pub(crate) fn process_css_module(
         css
     };
 
-    std::fs::write(output_path, css).with_context(|| {
-        format!(
-            "Failed to write css module to output location: {}",
-            output_path.display()
-        )
-    })?;
-
-    Ok(())
+    Ok(css)
 }
 
 pub(crate) fn minify_css(css: &str) -> anyhow::Result<String> {
