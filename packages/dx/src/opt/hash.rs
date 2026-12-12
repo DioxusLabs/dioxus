@@ -7,12 +7,11 @@ use std::{
 };
 
 use crate::opt::{
-    css::hash_scss,
+    css::{compile_css_module, hash_scss},
     file::{ResolvedAssetType, resolve_asset_options},
     js::hash_js,
 };
 use manganis::{AssetOptions, BundledAsset};
-use manganis_core::create_module_hash;
 
 /// The opaque hash type manganis uses to identify assets. Each time an asset or asset options change, this hash will
 /// change. This hash is included in the URL of the bundled asset for cache busting.
@@ -76,11 +75,10 @@ pub(crate) fn hash_file_with_options(
             hash_js(options, source, hasher)?;
         }
 
-        // Css modules scope their class names with a hash of the source path, so the processed
-        // output changes when the file moves even if its contents don't
-        ResolvedAssetType::CssModule(_) => {
-            hasher.write(create_module_hash(source).as_bytes());
-            hash_file_contents(source, hasher)?;
+        // Hash the emitted CSS so both selector scoping and minification affect the asset URL.
+        ResolvedAssetType::CssModule(options) => {
+            let css = compile_css_module(options, source)?;
+            hasher.write(css.as_bytes());
         }
 
         // Otherwise, we can just hash the file contents
