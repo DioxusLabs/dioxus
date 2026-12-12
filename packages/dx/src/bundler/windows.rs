@@ -1,8 +1,9 @@
 use crate::bundler::BundleContext;
-use crate::{NSISInstallerMode, WebviewInstallMode, WindowsSettings};
+use crate::{NSISInstallerMode, WebviewInstallMode, WindowsSettings, WixInstallScope};
 use anyhow::{Context, Result, bail};
 use handlebars::Handlebars;
-use serde_json::Value as JsonValue;
+use serde::Serialize;
+use serde_json::{Value as JsonValue, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
@@ -37,8 +38,9 @@ impl BundleContext<'_> {
         let output_dir = self.project_out_directory().join("msi");
         std::fs::create_dir_all(&output_dir).context("Failed to create MSI output directory")?;
 
-        let wix_settings = self.windows().wix.unwrap_or_default();
+        let wix_settings = self.wix();
         let windows_settings = self.windows();
+        let fips_compliant = wix_settings.fips_compliant.unwrap_or_default();
 
         let wix_dir = self
             .tools
@@ -68,6 +70,12 @@ impl BundleContext<'_> {
             let input = format!("{}.exe.app.{}", product_name, arch_str);
             Uuid::new_v5(&Uuid::NAMESPACE_DNS, input.as_bytes())
         });
+        let publisher = self
+            .publisher()
+            .map(|s| s.to_string())
+            .or_else(|| self.authors_comma_separated())
+            .unwrap_or_else(|| product_name.clone());
+        let per_user_registry_key = format!(r"Software\{publisher}\{product_name}");
 
         let staging_dir = output_dir.join("_staging");
         if staging_dir.exists() {
@@ -77,6 +85,12 @@ impl BundleContext<'_> {
 
         let main_binary_src = self.main_binary_path();
         let main_binary_name = format!("{}.exe", self.main_binary_name());
+        let main_component_guid = wix_component_guid(
+            &upgrade_code,
+            &per_user_registry_key,
+            "file",
+            Path::new(&main_binary_name),
+        );
         let main_binary_dest = staging_dir.join(&main_binary_name);
         std::fs::copy(&main_binary_src, &main_binary_dest).with_context(|| {
             format!(
@@ -89,7 +103,12 @@ impl BundleContext<'_> {
         self.copy_resources(&staging_dir)?;
         self.copy_external_binaries(&staging_dir)?;
         let staged_files = collect_staged_files(&staging_dir, Some(&main_binary_dest))?;
-        let (install_tree, component_refs_xml) = render_wix_install_tree(&staged_files);
+        let (install_tree, component_refs_xml) = render_wix_install_tree(
+            &staged_files,
+            wix_settings.install_scope,
+            &upgrade_code,
+            &per_user_registry_key,
+        )?;
 
         let mut data = BTreeMap::new();
         data.insert(
@@ -109,6 +128,28 @@ impl BundleContext<'_> {
             serde_json::Value::String(wix_program_files_folder.to_string()),
         );
         data.insert(
+            "install_scope".to_string(),
+            JsonValue::String(wix_settings.install_scope.as_wix_attr().to_string()),
+        );
+        data.insert(
+            "install_scope_per_user".to_string(),
+            JsonValue::Bool(matches!(
+                wix_settings.install_scope,
+                WixInstallScope::PerUser
+            )),
+        );
+        data.insert(
+            "main_component_guid".to_string(),
+            JsonValue::String(match wix_settings.install_scope {
+                WixInstallScope::PerMachine => "*".to_string(),
+                WixInstallScope::PerUser => main_component_guid.to_string(),
+            }),
+        );
+        data.insert(
+            "per_user_registry_key".to_string(),
+            JsonValue::String(per_user_registry_key),
+        );
+        data.insert(
             "main_binary_name".to_string(),
             serde_json::Value::String(main_binary_name.clone()),
         );
@@ -125,11 +166,6 @@ impl BundleContext<'_> {
             serde_json::Value::String(self.bundle_identifier()),
         );
 
-        let publisher = self
-            .publisher()
-            .map(|s| s.to_string())
-            .or_else(|| self.authors_comma_separated())
-            .unwrap_or_else(|| product_name.clone());
         data.insert(
             "publisher".to_string(),
             serde_json::Value::String(publisher),
@@ -141,7 +177,7 @@ impl BundleContext<'_> {
         );
         data.insert(
             "fips_compliant".to_string(),
-            serde_json::Value::Bool(wix_settings.fips_compliant),
+            serde_json::Value::Bool(fips_compliant),
         );
 
         if let Some(icon_path) = &windows_settings.icon_path {
@@ -202,6 +238,7 @@ impl BundleContext<'_> {
             "merge_refs".to_string(),
             to_json_array(&wix_settings.merge_refs),
         );
+        escape_wix_template_data(&mut data);
         data.insert(
             "install_tree".to_string(),
             serde_json::Value::String(install_tree),
@@ -249,7 +286,7 @@ impl BundleContext<'_> {
             .arg(&wixobj_path)
             .arg(&wxs_path);
 
-        if wix_settings.fips_compliant {
+        if fips_compliant {
             candle_cmd.arg("-fips");
         }
 
@@ -749,63 +786,199 @@ fn collect_staged_files(staging_dir: &Path, skip_file: Option<&Path>) -> Result<
     Ok(files)
 }
 
+/// One `<Component>` per staged file and one `<Directory>` per folder, rendered
+/// from the data built by [`WixInstallTreeData`].
+const WIX_INSTALL_TREE_TEMPLATE: &str = r#"{{#each files}}
+<Component Id="{{component_id}}" Guid="{{guid}}">
+{{#if @root.per_user}}
+    <File Id="{{file_id}}" Name="{{name}}" Source="{{source}}" />
+    <RegistryValue Root="HKCU" Key="{{@root.registry_key}}" Name="{{guid}}" Type="integer" Value="1" KeyPath="yes" />
+{{else}}
+    <File Id="{{file_id}}" Name="{{name}}" Source="{{source}}" KeyPath="yes" />
+{{/if}}
+</Component>
+{{/each}}
+{{#each dirs}}
+<Directory Id="{{id}}" Name="{{name}}">
+    {{> install_tree}}
+{{#with cleanup}}
+    <Component Id="{{component_id}}" Guid="{{guid}}">
+        <RemoveFolder Id="{{remove_folder_id}}" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="{{@root.registry_key}}" Name="{{guid}}" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+{{/with}}
+</Directory>
+{{/each}}
+"#;
+
 /// Render the staged file tree into WiX `<Directory>` / `<Component>` XML fragments.
-fn render_wix_install_tree(staged_files: &[StagedFile]) -> (String, String) {
+fn render_wix_install_tree(
+    staged_files: &[StagedFile],
+    install_scope: WixInstallScope,
+    upgrade_code: &Uuid,
+    registry_key: &str,
+) -> Result<(String, String)> {
     let mut tree = WixDirTree::default();
     for file in staged_files {
         tree.insert(file.clone());
     }
 
-    let mut next_id = 0usize;
-    let mut component_refs = String::new();
-    let install_tree = render_wix_dir_contents(&tree, 20, &mut next_id, &mut component_refs);
-    (install_tree, component_refs)
+    let mut tree_data = WixInstallTreeData {
+        install_scope,
+        upgrade_code,
+        registry_key,
+        next_id: 0,
+        component_ids: Vec::new(),
+    };
+    let (files, dirs) = tree_data.dir_contents(&tree, Path::new(""));
+    let data = json!({
+        "per_user": install_scope == WixInstallScope::PerUser,
+        "registry_key": xml_attr_escape(registry_key),
+        "files": files,
+        "dirs": dirs,
+    });
+
+    let mut hbs = Handlebars::new();
+    hbs.register_escape_fn(handlebars::no_escape);
+    hbs.register_template_string("install_tree", WIX_INSTALL_TREE_TEMPLATE)
+        .context("Failed to parse the WiX install tree template")?;
+    let rendered = hbs
+        .render("install_tree", &data)
+        .context("Failed to render the WiX install tree")?;
+
+    let install_tree = rendered
+        .lines()
+        .map(|line| format!("\n{:20}{line}", ""))
+        .collect();
+    let component_refs = tree_data
+        .component_ids
+        .iter()
+        .map(|id| format!("\n            <ComponentRef Id=\"{id}\" />"))
+        .collect();
+    Ok((install_tree, component_refs))
 }
 
-fn render_wix_dir_contents(
-    tree: &WixDirTree,
-    indent: usize,
-    next_id: &mut usize,
-    component_refs: &mut String,
-) -> String {
-    let mut xml = String::new();
-    let pad = " ".repeat(indent);
-    let file_pad = " ".repeat(indent + 4);
+#[derive(Serialize)]
+struct WixTreeFile {
+    component_id: String,
+    file_id: String,
+    name: String,
+    source: String,
+    guid: String,
+}
 
-    for file in &tree.files {
-        let component_id = format!("Component_{}", *next_id);
-        *next_id += 1;
-        let file_id = format!("File_{}", *next_id);
-        *next_id += 1;
+#[derive(Serialize)]
+struct WixTreeDir {
+    id: String,
+    name: String,
+    files: Vec<WixTreeFile>,
+    dirs: Vec<WixTreeDir>,
+    cleanup: Option<WixDirCleanup>,
+}
 
-        component_refs.push_str(&format!(
-            "\n            <ComponentRef Id=\"{component_id}\" />"
-        ));
+/// Removes a per-user directory on uninstall.
+#[derive(Serialize)]
+struct WixDirCleanup {
+    component_id: String,
+    remove_folder_id: String,
+    guid: String,
+}
 
-        let file_name = file
-            .relative_path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy();
-        let source = windows_path_string(&file.source);
-        xml.push_str(&format!(
-            "\n{pad}<Component Id=\"{component_id}\" Guid=\"*\">\n{file_pad}<File Id=\"{file_id}\" Name=\"{}\" Source=\"{}\" KeyPath=\"yes\" />\n{pad}</Component>",
-            xml_attr_escape(&file_name),
-            xml_attr_escape(&source),
-        ));
+/// Builds the data for [`WIX_INSTALL_TREE_TEMPLATE`]. Values are XML-escaped
+/// here because the template is rendered without escaping.
+struct WixInstallTreeData<'a> {
+    install_scope: WixInstallScope,
+    upgrade_code: &'a Uuid,
+    registry_key: &'a str,
+    next_id: usize,
+    component_ids: Vec<String>,
+}
+
+impl WixInstallTreeData<'_> {
+    fn dir_contents(
+        &mut self,
+        tree: &WixDirTree,
+        relative_dir: &Path,
+    ) -> (Vec<WixTreeFile>, Vec<WixTreeDir>) {
+        let mut files = Vec::new();
+        for file in &tree.files {
+            let file_name = file
+                .relative_path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy();
+            files.push(WixTreeFile {
+                component_id: self.component_id("Component"),
+                file_id: self.next_id("File"),
+                name: xml_attr_escape(&file_name),
+                source: xml_attr_escape(&windows_path_string(&file.source)),
+                guid: self.component_guid("file", &file.relative_path),
+            });
+        }
+
+        let mut dirs = Vec::new();
+        for (name, child) in &tree.dirs {
+            let id = self.next_id("Directory");
+            let child_dir = relative_dir.join(name);
+            let (files, dirs_in_child) = self.dir_contents(child, &child_dir);
+            let cleanup = match self.install_scope {
+                WixInstallScope::PerMachine => None,
+                WixInstallScope::PerUser => Some(WixDirCleanup {
+                    component_id: self.component_id("DirectoryCleanup"),
+                    remove_folder_id: self.next_id("RemoveDirectory"),
+                    guid: self.component_guid("directory", &child_dir),
+                }),
+            };
+            dirs.push(WixTreeDir {
+                id,
+                name: xml_attr_escape(name),
+                files,
+                dirs: dirs_in_child,
+                cleanup,
+            });
+        }
+
+        (files, dirs)
     }
 
-    for (name, child) in &tree.dirs {
-        let dir_id = format!("Directory_{}", *next_id);
-        *next_id += 1;
-        let child_xml = render_wix_dir_contents(child, indent + 4, next_id, component_refs);
-        xml.push_str(&format!(
-            "\n{pad}<Directory Id=\"{dir_id}\" Name=\"{}\">{child_xml}\n{pad}</Directory>",
-            xml_attr_escape(name),
-        ));
+    fn next_id(&mut self, prefix: &str) -> String {
+        let id = format!("{prefix}_{}", self.next_id);
+        self.next_id += 1;
+        id
     }
 
-    xml
+    fn component_id(&mut self, prefix: &str) -> String {
+        let id = self.next_id(prefix);
+        self.component_ids.push(id.clone());
+        id
+    }
+
+    /// A per-user component is keyed on a registry value and needs an explicit GUID.
+    fn component_guid(&self, resource_kind: &str, relative_path: &Path) -> String {
+        match self.install_scope {
+            WixInstallScope::PerMachine => "*".to_string(),
+            WixInstallScope::PerUser => wix_component_guid(
+                self.upgrade_code,
+                self.registry_key,
+                resource_kind,
+                relative_path,
+            )
+            .to_string(),
+        }
+    }
+}
+
+fn wix_component_guid(
+    upgrade_code: &Uuid,
+    registry_key: &str,
+    resource_kind: &str,
+    relative_path: &Path,
+) -> Uuid {
+    let identity = format!(
+        "{registry_key}\n{resource_kind}\n{}",
+        windows_path_string(relative_path)
+    );
+    Uuid::new_v5(upgrade_code, identity.as_bytes())
 }
 
 fn windows_path_string(path: &Path) -> String {
@@ -826,6 +999,23 @@ fn xml_attr_escape(input: &str) -> String {
         .replace('\'', "&apos;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+        // An XML parser turns literal whitespace in an attribute into spaces.
+        .replace('\t', "&#9;")
+        .replace('\n', "&#10;")
+        .replace('\r', "&#13;")
+}
+
+/// Escape the values a WiX template inserts into XML. Templates are rendered
+/// without escaping, so XML fragments must be added after this.
+fn escape_wix_template_data(data: &mut BTreeMap<String, JsonValue>) {
+    fn escape(value: &mut JsonValue) {
+        match value {
+            JsonValue::String(text) => *text = xml_attr_escape(text),
+            JsonValue::Array(items) => items.iter_mut().for_each(escape),
+            _ => {}
+        }
+    }
+    data.values_mut().for_each(escape);
 }
 
 /// Run a custom signing command. The `%1` placeholder in args is replaced
@@ -983,7 +1173,10 @@ const WIX_TEMPLATE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
             Description="{{short_description}}"
             {{/if}}
             Manufacturer="{{publisher}}"
-            InstallScope="perMachine"
+            InstallScope="{{install_scope}}"
+            {{#if install_scope_per_user}}
+            InstallPrivileges="limited"
+            {{/if}}
             Languages="1033"
             Compressed="yes"
             SummaryCodepage="1252" />
@@ -1025,20 +1218,44 @@ const WIX_TEMPLATE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
         </UI>
         {{/if}}
         <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+        {{#if install_scope_per_user}}
+        <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" Sequence="execute" />
+        {{/if}}
 
         <Directory Id="TARGETDIR" Name="SourceDir">
+            {{#if install_scope_per_user}}
+            <Directory Id="LocalAppDataFolder">
+                <Directory Id="LocalAppDataPrograms" Name="Programs">
+            {{else}}
             <Directory Id="{{wix_program_files_folder}}">
-                <Directory Id="INSTALLDIR" Name="{{product_name}}">
-                    <Component Id="MainExecutable" Guid="*">
+            {{/if}}
+                    <Directory Id="INSTALLDIR" Name="{{product_name}}">
+                    <Component Id="MainExecutable" Guid="{{main_component_guid}}">
                         <File
                             Id="MainExe"
                             Name="{{main_binary_name}}"
-                            Source="{{main_binary_path}}"
+                            Source="{{main_binary_path}}"{{#unless install_scope_per_user}}
                             KeyPath="yes" />
+                            {{else}} />
+                        <RemoveFolder Id="RemoveInstallDir" On="uninstall" />
+                        <RemoveFolder Id="RemoveLocalAppDataPrograms" Directory="LocalAppDataPrograms" On="uninstall" />
+                        <RegistryValue
+                            Root="HKCU"
+                            Key="{{per_user_registry_key}}"
+                            Name="MainExecutable"
+                            Type="integer"
+                            Value="1"
+                            KeyPath="yes" />
+                            {{/unless}}
                     </Component>
 {{{install_tree}}}
+                    </Directory>
+            {{#if install_scope_per_user}}
                 </Directory>
             </Directory>
+            {{else}}
+            </Directory>
+            {{/if}}
 
             <Directory Id="ProgramMenuFolder">
                 <Directory Id="ProgramMenuSubfolder" Name="{{product_name}}">
@@ -1252,10 +1469,16 @@ SectionEnd
 
 #[cfg(test)]
 mod tests {
-    use super::{WIX_TEMPLATE, render_template};
+    use super::{
+        StagedFile, WIX_TEMPLATE, escape_wix_template_data, render_template,
+        render_wix_install_tree,
+    };
+    use crate::WixInstallScope;
     use crate::bundler::Arch;
     use serde_json::json;
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use uuid::Uuid;
 
     #[test]
     fn wix_program_files_folder_matches_architecture() {
@@ -1272,7 +1495,190 @@ mod tests {
 
     #[test]
     fn wix_template_uses_arch_specific_program_files_folder() {
-        let data: BTreeMap<String, serde_json::Value> = serde_json::from_value(json!({
+        let staged_files = [StagedFile {
+            source: PathBuf::from(r"C:\staging\settings.json"),
+            relative_path: PathBuf::from("settings.json"),
+        }];
+        let (install_tree, component_refs_xml) = render_wix_install_tree(
+            &staged_files,
+            WixInstallScope::PerMachine,
+            &Uuid::nil(),
+            r"Software\Dioxus Labs\Hotdog",
+        )
+        .unwrap();
+        assert!(install_tree.contains("<File Id=\"File_1\""));
+        assert!(install_tree.contains("KeyPath=\"yes\""));
+        assert!(!install_tree.contains("<RegistryValue"));
+        assert!(!install_tree.contains("<RemoveFolder"));
+
+        let mut data = wix_template_data("perMachine", false, "ProgramFiles64Folder");
+        data.insert("install_tree".into(), install_tree.into());
+        data.insert("component_refs_xml".into(), component_refs_xml.into());
+        let rendered = render_template(WIX_TEMPLATE, &data).unwrap();
+
+        assert!(rendered.contains("InstallScope=\"perMachine\""));
+        assert!(!rendered.contains("InstallPrivileges=\"limited\""));
+        assert!(!rendered.contains("ARPINSTALLLOCATION"));
+        assert!(rendered.contains("<Directory Id=\"ProgramFiles64Folder\">"));
+        assert!(!rendered.contains("<Directory Id=\"ProgramFilesFolder\">"));
+        assert!(!rendered.contains("<Directory Id=\"LocalAppDataFolder\">"));
+        // Verify \{{ substitution works: registry key should contain actual values
+        assert!(rendered.contains("Software\\Dioxus Labs\\Hotdog"));
+    }
+
+    fn nested_staged_files() -> [StagedFile; 3] {
+        [
+            StagedFile {
+                source: PathBuf::from(r"C:\staging\a&b {{c}}.txt"),
+                relative_path: PathBuf::from("a&b {{c}}.txt"),
+            },
+            StagedFile {
+                source: PathBuf::from(r"C:\staging\assets\img\logo.png"),
+                relative_path: PathBuf::from("assets/img/logo.png"),
+            },
+            StagedFile {
+                source: PathBuf::from(r"C:\staging\zeta\z.dll"),
+                relative_path: PathBuf::from("zeta/z.dll"),
+            },
+        ]
+    }
+
+    #[test]
+    fn wix_install_tree_per_machine_output() {
+        let (install_tree, component_refs_xml) = render_wix_install_tree(
+            &nested_staged_files(),
+            WixInstallScope::PerMachine,
+            &Uuid::nil(),
+            r"Software\Dioxus & Labs\Hotdog",
+        )
+        .unwrap();
+
+        assert_eq!(
+            install_tree,
+            r#"
+                    <Component Id="Component_0" Guid="*">
+                        <File Id="File_1" Name="a&amp;b {{c}}.txt" Source="C:\staging\a&amp;b {{c}}.txt" KeyPath="yes" />
+                    </Component>
+                    <Directory Id="Directory_2" Name="assets">
+                        <Directory Id="Directory_3" Name="img">
+                            <Component Id="Component_4" Guid="*">
+                                <File Id="File_5" Name="logo.png" Source="C:\staging\assets\img\logo.png" KeyPath="yes" />
+                            </Component>
+                        </Directory>
+                    </Directory>
+                    <Directory Id="Directory_6" Name="zeta">
+                        <Component Id="Component_7" Guid="*">
+                            <File Id="File_8" Name="z.dll" Source="C:\staging\zeta\z.dll" KeyPath="yes" />
+                        </Component>
+                    </Directory>"#
+        );
+        assert_eq!(
+            component_refs_xml,
+            r#"
+            <ComponentRef Id="Component_0" />
+            <ComponentRef Id="Component_4" />
+            <ComponentRef Id="Component_7" />"#
+        );
+    }
+
+    #[test]
+    fn wix_install_tree_per_user_output() {
+        let (install_tree, component_refs_xml) = render_wix_install_tree(
+            &nested_staged_files(),
+            WixInstallScope::PerUser,
+            &Uuid::nil(),
+            r"Software\Dioxus & Labs\Hotdog",
+        )
+        .unwrap();
+
+        assert_eq!(
+            install_tree,
+            r#"
+                    <Component Id="Component_0" Guid="8ff6a087-717e-5e28-9532-33f3e4579d4b">
+                        <File Id="File_1" Name="a&amp;b {{c}}.txt" Source="C:\staging\a&amp;b {{c}}.txt" />
+                        <RegistryValue Root="HKCU" Key="Software\Dioxus &amp; Labs\Hotdog" Name="8ff6a087-717e-5e28-9532-33f3e4579d4b" Type="integer" Value="1" KeyPath="yes" />
+                    </Component>
+                    <Directory Id="Directory_2" Name="assets">
+                        <Directory Id="Directory_3" Name="img">
+                            <Component Id="Component_4" Guid="bb44af85-d309-5ef0-9676-f53af569eaff">
+                                <File Id="File_5" Name="logo.png" Source="C:\staging\assets\img\logo.png" />
+                                <RegistryValue Root="HKCU" Key="Software\Dioxus &amp; Labs\Hotdog" Name="bb44af85-d309-5ef0-9676-f53af569eaff" Type="integer" Value="1" KeyPath="yes" />
+                            </Component>
+                            <Component Id="DirectoryCleanup_6" Guid="1ea71d2b-9ab1-5980-89fd-29baf1599e07">
+                                <RemoveFolder Id="RemoveDirectory_7" On="uninstall" />
+                                <RegistryValue Root="HKCU" Key="Software\Dioxus &amp; Labs\Hotdog" Name="1ea71d2b-9ab1-5980-89fd-29baf1599e07" Type="integer" Value="1" KeyPath="yes" />
+                            </Component>
+                        </Directory>
+                        <Component Id="DirectoryCleanup_8" Guid="271b384c-df7a-587b-a1b6-ef0ab69b2947">
+                            <RemoveFolder Id="RemoveDirectory_9" On="uninstall" />
+                            <RegistryValue Root="HKCU" Key="Software\Dioxus &amp; Labs\Hotdog" Name="271b384c-df7a-587b-a1b6-ef0ab69b2947" Type="integer" Value="1" KeyPath="yes" />
+                        </Component>
+                    </Directory>
+                    <Directory Id="Directory_10" Name="zeta">
+                        <Component Id="Component_11" Guid="00fcf16e-da13-5c62-b5ae-098fe68274f6">
+                            <File Id="File_12" Name="z.dll" Source="C:\staging\zeta\z.dll" />
+                            <RegistryValue Root="HKCU" Key="Software\Dioxus &amp; Labs\Hotdog" Name="00fcf16e-da13-5c62-b5ae-098fe68274f6" Type="integer" Value="1" KeyPath="yes" />
+                        </Component>
+                        <Component Id="DirectoryCleanup_13" Guid="54ea44fe-9cab-55a1-a894-e6a48625f106">
+                            <RemoveFolder Id="RemoveDirectory_14" On="uninstall" />
+                            <RegistryValue Root="HKCU" Key="Software\Dioxus &amp; Labs\Hotdog" Name="54ea44fe-9cab-55a1-a894-e6a48625f106" Type="integer" Value="1" KeyPath="yes" />
+                        </Component>
+                    </Directory>"#
+        );
+        assert_eq!(
+            component_refs_xml,
+            r#"
+            <ComponentRef Id="Component_0" />
+            <ComponentRef Id="Component_4" />
+            <ComponentRef Id="DirectoryCleanup_6" />
+            <ComponentRef Id="DirectoryCleanup_8" />
+            <ComponentRef Id="Component_11" />
+            <ComponentRef Id="DirectoryCleanup_13" />"#
+        );
+    }
+
+    #[test]
+    fn wix_install_tree_is_empty_without_staged_files() {
+        let rendered =
+            render_wix_install_tree(&[], WixInstallScope::PerUser, &Uuid::nil(), "Software")
+                .unwrap();
+        assert_eq!(rendered, (String::new(), String::new()));
+    }
+
+    #[test]
+    fn wix_template_escapes_inserted_values() {
+        let mut data = wix_template_data("perUser", true, "ProgramFiles64Folder");
+        data.insert("publisher".into(), "Dioxus & <Labs>".into());
+        data.insert("component_refs".into(), json!(["Extra\"Component"]));
+        escape_wix_template_data(&mut data);
+        data.insert("install_tree".into(), "\n<Directory Id=\"Kept\" />".into());
+        let rendered = render_template(WIX_TEMPLATE, &data).unwrap();
+
+        assert!(rendered.contains("Manufacturer=\"Dioxus &amp; &lt;Labs&gt;\""));
+        assert!(!rendered.contains("Dioxus & <Labs>"));
+        assert!(rendered.contains("<ComponentRef Id=\"Extra&quot;Component\""));
+        assert!(rendered.contains("<Directory Id=\"Kept\" />"));
+    }
+
+    #[test]
+    fn wix_install_tree_keeps_line_breaks_in_the_registry_key() {
+        let (install_tree, _) = render_wix_install_tree(
+            &nested_staged_files(),
+            WixInstallScope::PerUser,
+            &Uuid::nil(),
+            "Software\\Dioxus\nLabs",
+        )
+        .unwrap();
+
+        assert!(install_tree.contains("Key=\"Software\\Dioxus&#10;Labs\""));
+    }
+
+    fn wix_template_data(
+        install_scope: &str,
+        per_user: bool,
+        program_files: &str,
+    ) -> BTreeMap<String, serde_json::Value> {
+        serde_json::from_value(json!({
             "product_name": "Hotdog",
             "upgrade_code": "00000000-0000-0000-0000-000000000000",
             "version": "0.1.0",
@@ -1289,15 +1695,91 @@ mod tests {
             "feature_group_refs": [],
             "feature_refs": [],
             "merge_refs": [],
-            "wix_program_files_folder": "ProgramFiles64Folder"
+            "wix_program_files_folder": program_files,
+            "install_scope": install_scope,
+            "install_scope_per_user": per_user,
+            "main_component_guid": if per_user {
+                "11111111-1111-1111-1111-111111111111"
+            } else {
+                "*"
+            },
+            "per_user_registry_key": "Software\\Dioxus Labs\\Hotdog"
         }))
-        .unwrap();
+        .unwrap()
+    }
 
+    #[test]
+    fn wix_template_per_user_uses_local_app_data() {
+        let staged_files = [
+            StagedFile {
+                source: PathBuf::from(r"C:\staging\settings.json"),
+                relative_path: PathBuf::from("settings.json"),
+            },
+            StagedFile {
+                source: PathBuf::from(r"C:\staging\assets\logo.png"),
+                relative_path: PathBuf::from("assets/logo.png"),
+            },
+        ];
+        let (install_tree, component_refs_xml) = render_wix_install_tree(
+            &staged_files,
+            WixInstallScope::PerUser,
+            &Uuid::nil(),
+            r"Software\Dioxus Labs\Hotdog",
+        )
+        .unwrap();
+        let generated_directory_count = install_tree.matches("<Directory ").count();
+        assert_eq!(
+            install_tree
+                .matches("<RemoveFolder Id=\"RemoveDirectory_")
+                .count(),
+            generated_directory_count
+        );
+
+        let mut data = wix_template_data("perUser", true, "ProgramFiles64Folder");
+        data.insert("install_tree".into(), install_tree.into());
+        data.insert("component_refs_xml".into(), component_refs_xml.into());
         let rendered = render_template(WIX_TEMPLATE, &data).unwrap();
 
-        assert!(rendered.contains("<Directory Id=\"ProgramFiles64Folder\">"));
-        assert!(!rendered.contains("<Directory Id=\"ProgramFilesFolder\">"));
-        // Verify \{{ substitution works: registry key should contain actual values
-        assert!(rendered.contains("Software\\Dioxus Labs\\Hotdog"));
+        assert!(rendered.contains("InstallScope=\"perUser\""));
+        assert!(rendered.contains("InstallPrivileges=\"limited\""));
+        assert!(rendered.contains(concat!(
+            "<SetProperty Id=\"ARPINSTALLLOCATION\" Value=\"[INSTALLDIR]\" ",
+            "After=\"CostFinalize\" Sequence=\"execute\" />"
+        )));
+        assert!(rendered.contains("<Directory Id=\"LocalAppDataFolder\">"));
+        assert!(rendered.contains("<Directory Id=\"LocalAppDataPrograms\" Name=\"Programs\">"));
+        assert!(!rendered.contains("<Directory Id=\"ProgramFiles64Folder\">"));
+        assert!(rendered.contains("<RemoveFolder Id=\"RemoveInstallDir\" On=\"uninstall\" />"));
+        assert!(rendered.contains(
+            "<RemoveFolder Id=\"RemoveLocalAppDataPrograms\" Directory=\"LocalAppDataPrograms\" On=\"uninstall\" />"
+        ));
+
+        for component in rendered.split("<Component ").skip(1) {
+            let component = component
+                .split_once("</Component>")
+                .expect("WiX component should have a closing tag")
+                .0;
+            assert!(
+                component.contains("Root=\"HKCU\"") && component.contains("KeyPath=\"yes\""),
+                "per-user component must use an HKCU registry key path: {component}"
+            );
+            if component.contains("<File") {
+                assert!(
+                    !component.contains("Guid=\"*\""),
+                    "file component with a registry key path needs an explicit GUID: {component}"
+                );
+            }
+        }
+
+        for file in rendered.split("<File").skip(1) {
+            let file = file
+                .split_once("/>")
+                .expect("WiX file should be self-closing")
+                .0;
+            assert!(
+                !file.contains("KeyPath=\"yes\""),
+                "per-user file must not be the component key path: {file}"
+            );
+        }
     }
 }
