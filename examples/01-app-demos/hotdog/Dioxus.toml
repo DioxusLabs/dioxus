@@ -6,3 +6,22 @@ name = "hot_dog"
 [bundle]
 identifier = "com.dioxuslabs"
 publisher = "Dioxus Labs"
+
+# Shared by .deb, .rpm, and AppImage. Format-specific packaging stays under
+# [linux.deb] and [linux.rpm].
+[linux]
+desktop_template = "hotdog.desktop"
+
+[linux.deb]
+depends = ["libwebkit2gtk-4.1-0"]
+
+# CI fixture: each format's files table copies this source file to its own
+# absolute path in the package payload.
+[linux.deb.files]
+"/usr/share/hotdog/deb-file-test.txt" = "package-file-test.txt"
+
+[linux.rpm]
+requires = ["webkit2gtk4.1"]
+
+[linux.rpm.files]
+"/usr/share/hotdog/rpm-file-test.txt" = "package-file-test.txt"
