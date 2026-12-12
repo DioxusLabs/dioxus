@@ -17,6 +17,72 @@ use std::future::Future;
 
 fn main() {}
 
+#[derive(Serialize, Deserialize)]
+struct RequiredName(String);
+
+#[server(endpoint = "test-default-json")]
+async fn default_json(#[server(default)] count: u32, name: RequiredName) -> Result<(u32, String)> {
+    Ok((count, name.0))
+}
+
+#[get("/test-default-query?count")]
+async fn default_query(#[server(default)] count: u32) -> Result<u32> {
+    Ok(count)
+}
+
+#[cfg(feature = "server")]
+#[test]
+fn server_parameter_defaults() {
+    use axum::{Router, body::Body};
+    use dioxus_server::{DioxusRouterExt, FullstackState};
+    use http::{Method, Request};
+    use tower::ServiceExt;
+
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let app: Router = Router::new()
+                .register_server_functions()
+                .with_state(FullstackState::headless());
+            let send = |method, uri, body| {
+                app.clone().oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .header("content-type", "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+            };
+
+            for (body, expected) in [(r#"{"name":"Ada"}"#, 0), (r#"{"count":3,"name":"Ada"}"#, 3)] {
+                let response = send(Method::POST, "/api/test-default-json", body)
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                assert_eq!(
+                    serde_json::from_slice::<(u32, String)>(&body).unwrap(),
+                    (expected, "Ada".into())
+                );
+            }
+
+            let response = send(Method::POST, "/api/test-default-json", r#"{"count":3}"#)
+                .await
+                .unwrap();
+            assert!(!response.status().is_success());
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert!(String::from_utf8_lossy(&body).contains("missing field `name`"));
+
+            let response = send(Method::GET, "/test-default-query", "").await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(serde_json::from_slice::<u32>(&body).unwrap(), 0);
+        });
+}
+
 mod simple_extractors {
     use super::*;
 
