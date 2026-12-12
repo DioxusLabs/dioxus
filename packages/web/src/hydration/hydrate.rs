@@ -35,6 +35,13 @@ pub(crate) enum RehydrationError {
     /// The server-rendered DOM did not match the shape the client expected
     /// while walking the VDOM (e.g. a tag, text node, or split offset mismatch).
     HydrationMismatch,
+    /// A streamed hydration payload failed to deserialize (e.g. truncated
+    /// or otherwise corrupt ciborium bytes from the server). The inner
+    /// payload is preserved for the `Debug` impl but never inspected by
+    /// callers — the surrounding `rehydrate_streaming` only logs the error
+    /// before bailing out, so the field is intentionally not read.
+    #[allow(dead_code)]
+    PayloadDeserializationFailed(String),
 }
 
 impl WebsysDom {
@@ -85,7 +92,8 @@ impl WebsysDom {
         #[cfg(not(debug_assertions))]
         let debug_locations = None;
 
-        let server_data = HydrationContext::from_serialized(&data, debug_types, debug_locations);
+        let server_data = HydrationContext::from_serialized(&data, debug_types, debug_locations)
+            .map_err(|err| RehydrationError::PayloadDeserializationFailed(format!("{err:?}")))?;
         // If the server streamed an error into this boundary, there is no
         // resolved subtree to hydrate: the error bubbles to the nearest
         // ErrorBoundary, whose output replaces the boundary entirely, so the
