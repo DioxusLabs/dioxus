@@ -23,20 +23,22 @@ pub struct HydrationContext {
 
 impl HydrationContext {
     /// Create a new serialize context from the serialized data
+    ///
+    /// Returns an error if the payload cannot be deserialized (e.g. the
+    /// client received a truncated, corrupt, or missing hydration payload).
+    /// Callers should treat the error as a signal to fall back to a
+    /// client-side render rather than panicking.
     pub fn from_serialized(
         data: &[u8],
         debug_types: Option<Vec<String>>,
         debug_locations: Option<Vec<String>>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, ciborium::de::Error<std::io::Error>> {
+        let html = HTMLData::from_serialized(data, debug_types, debug_locations)?;
+        Ok(Self {
             #[cfg(feature = "web")]
             suspense_finished: false,
-            data: Rc::new(RefCell::new(HTMLData::from_serialized(
-                data,
-                debug_types,
-                debug_locations,
-            ))),
-        }
+            data: Rc::new(RefCell::new(html)),
+        })
     }
 
     /// Serialize the data in the context to be sent to the client
@@ -215,9 +217,9 @@ impl HTMLData {
         data: &[u8],
         debug_types: Option<Vec<String>>,
         debug_locations: Option<Vec<String>>,
-    ) -> Self {
-        let data = ciborium::from_reader(Cursor::new(data)).unwrap();
-        Self {
+    ) -> Result<Self, ciborium::de::Error<std::io::Error>> {
+        let data = ciborium::from_reader(Cursor::new(data))?;
+        Ok(Self {
             cursor: 1,
             data,
             #[cfg(debug_assertions)]
@@ -232,7 +234,7 @@ impl HTMLData {
                 .into_iter()
                 .map(Some)
                 .collect(),
-        }
+        })
     }
 
     /// Create a new entry in the data that will be sent to the client without inserting any data. Returns an id that can be used to insert data into the entry once it is ready.
