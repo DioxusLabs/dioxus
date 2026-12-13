@@ -121,19 +121,44 @@ impl Renderer {
             .vnode()
             .dynamic_anchors()
             .flat_map(|anchor| anchor.nodes());
-        let mut dynamic_attrs = template
-            .vnode()
-            .dynamic_anchors()
-            .flat_map(|anchor| anchor.attrs());
+        let mut dynamic_attrs = template.vnode().dynamic_attr_values();
+        let mut last_write = FxHashMap::default();
 
         for segment in entry.segments.iter() {
             match segment {
-                Segment::Attr => {
-                    let attrs = dynamic_attrs
-                        .next()
-                        .expect("SSR attr segment must point at dynamic attributes")
-                        .attrs();
-                    for attr in attrs {
+                Segment::Attrs {
+                    defaults,
+                    slot_count,
+                } => {
+                    let (slots, rest) = dynamic_attrs.split_at(*slot_count);
+                    dynamic_attrs = rest;
+                    let attrs = slots
+                        .iter()
+                        .flatten()
+                        .filter(|attr| !matches!(attr.value, AttributeValue::Listener(_)));
+
+                    // HTML parsers keep the first duplicate, but the VDOM applies writes
+                    // in order. Resolve overrides before omitting None and false booleans.
+                    last_write.clear();
+                    if !defaults.is_empty() || slots.len() > 1 || slots[0].len() > 1 {
+                        for (index, attr) in attrs.clone().enumerate() {
+                            if is_plain_attribute(attr) {
+                                last_write.insert((attr.name, attr.namespace), index);
+                            }
+                        }
+                    }
+                    for attr in defaults {
+                        if !last_write.contains_key(&(attr.name, attr.namespace)) {
+                            buf.write_str(&attr.html)?;
+                        }
+                    }
+                    for (index, attr) in attrs.enumerate() {
+                        if last_write
+                            .get(&(attr.name, attr.namespace))
+                            .is_some_and(|&last| last != index)
+                        {
+                            continue;
+                        }
                         let translated_name = ssr_attr_name(attr.name);
                         if attr.name == "dangerous_inner_html" {
                             inner_html = Some(attr);
@@ -143,7 +168,7 @@ impl Renderer {
                             if truthy(&attr.value) {
                                 write_attribute(buf, attr)?;
                             }
-                        } else if !matches!(attr.value, AttributeValue::Listener(_)) {
+                        } else {
                             write_attribute(buf, attr)?;
                         }
                     }
@@ -365,6 +390,16 @@ pub(crate) fn ssr_attr_name(name: &str) -> &str {
     }
 }
 
+// Styles and inner HTML have their own rendering rules. Live and default form
+// properties (e.g. value and initial_value) share an HTML name but distinct DOM state.
+fn is_plain_attribute(attr: &Attribute) -> bool {
+    attr.namespace != Some("style")
+        && !matches!(
+            ssr_attr_name(attr.name),
+            "style" | "dangerous_inner_html" | "value" | "checked" | "selected"
+        )
+}
+
 pub(crate) fn write_attribute<W: Write + ?Sized>(
     buf: &mut W,
     attr: &Attribute,
@@ -376,9 +411,9 @@ pub(crate) fn write_attribute<W: Write + ?Sized>(
             " {name}=\"{}\"",
             askama_escape::escape(value, askama_escape::Html)
         ),
-        AttributeValue::Bool(value) => write!(buf, " {name}={value}"),
-        AttributeValue::Int(value) => write!(buf, " {name}={value}"),
-        AttributeValue::Float(value) => write!(buf, " {name}={value}"),
+        AttributeValue::Bool(value) => write!(buf, " {name}=\"{value}\""),
+        AttributeValue::Int(value) => write!(buf, " {name}=\"{value}\""),
+        AttributeValue::Float(value) => write!(buf, " {name}=\"{value}\""),
         _ => Ok(()),
     }
 }

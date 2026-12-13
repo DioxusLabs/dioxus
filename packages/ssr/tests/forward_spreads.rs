@@ -1,5 +1,26 @@
 use dioxus_core::prelude::*;
 
+// Regression test for https://github.com/DioxusLabs/dioxus/issues/5168
+#[test]
+fn forwarded_class_overrides_the_default_per_render() {
+    #[component]
+    fn Input(#[props(extends = GlobalAttributes)] attributes: Vec<Attribute>) -> Element {
+        rsx! { input { class: "input", ..attributes } }
+    }
+
+    let class = "input errored";
+    let html = dioxus_ssr::render_element(rsx! {
+        Input { class }
+        Input {}
+        Input { class: "input correct" }
+    });
+
+    assert_eq!(
+        html,
+        r#"<input class="input errored"/><input class="input"/><input class="input correct"/>"#
+    );
+}
+
 // Regression test for https://github.com/DioxusLabs/dioxus/issues/3844
 #[test]
 fn forward_spreads() {

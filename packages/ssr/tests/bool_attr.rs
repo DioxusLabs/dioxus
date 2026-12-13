@@ -32,6 +32,6 @@ fn dynamic_boolean_attributes() {
 
     assert_eq!(
         dioxus_ssr::render(&dom),
-        r#"<div></div><div hidden=true></div>"#
+        r#"<div></div><div hidden="true"></div>"#
     );
 }
