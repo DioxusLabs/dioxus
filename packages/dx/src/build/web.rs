@@ -293,7 +293,12 @@ impl BuildRequest {
             r#"
 globalThis.__wasm_split_main_initSync = initSync;
 
-// Actually perform the load
+// Actually perform the load on the main thread only. Worker entrypoints
+// (e.g. tokio-with-wasm spawn_blocking pools) import this glue module and
+// initialize explicitly with an already-compiled module; re-running this
+// relative-path load in a blob worker fails URL resolution there and
+// would double-start the app.
+if (globalThis.window === globalThis) {{
 __wbg_init({{module_or_path: "/{}/{wasm_path}"}}).then((wasm) => {{
     // assign this module to be accessible globally
     globalThis.__dx_mainWasm = wasm;
@@ -305,6 +310,7 @@ __wbg_init({{module_or_path: "/{}/{wasm_path}"}}).then((wasm) => {{
         wasm.main();
     }}
 }});
+}}
 "#,
             self.base_path_or_default(),
         )?;
