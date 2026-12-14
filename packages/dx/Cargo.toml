@@ -11,14 +11,16 @@ rust-version = "1.96.1"
 
 [dependencies]
 dioxus-autofmt = { workspace = true }
+dioxus-check = { workspace = true }
 dioxus-rsx-rosetta = { workspace = true }
 dioxus-rsx = { workspace = true }
 dioxus-rsx-hotreload = { workspace = true }
 dioxus-html = { workspace = true, features = ["hot-reload"] }
 dioxus-vdom = { workspace = true, features = ["serialize"] }
 dioxus-devtools-types = { workspace = true }
-dx-env = { workspace = true }
 dx-asset-optimizer = { workspace = true }
+dx-bundler = { workspace = true }
+dx-env = { workspace = true }
 dioxus-cli-config = { workspace = true }
 dx-wire-format = { workspace = true }
 wasm-split-cli = { workspace = true }
@@ -61,14 +63,7 @@ axum = { workspace = true, default-features = true, features = ["ws"] }
 axum-server = { workspace = true, features = ["tls-rustls-no-provider"] }
 axum-extra = { workspace = true, features = ["typed-header"] }
 tower-http = { workspace = true, features = ["full"] }
-owo-colors = { workspace = true, features = ["supports-colors"] }
-proc-macro2 = { workspace = true, features = ["span-locations"] }
-syn = { workspace = true, features = [
-    "full",
-    "extra-traits",
-    "visit",
-    "visit-mut",
-] }
+syn = { workspace = true, features = ["full"] }
 
 walkdir = { workspace = true }
 dunce = { workspace = true }
@@ -95,7 +90,6 @@ toml_edit = "0.25.11"
 prettyplease = { workspace = true }
 
 # Assets
-png = "0.17.16"
 brotli = "8.0.1"
 ignore = "0.4.23"
 const-serialize = { workspace = true, features = ["serde"] }
@@ -135,14 +129,9 @@ handlebars = "6.3.2"
 walrus = { workspace = true, features = ["parallel"] }
 wasmparser = { workspace = true }
 
-# bundler dependencies
-icns = { workspace = true }
-image = { workspace = true, features = ["default"] }
 zip = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
-md5 = { workspace = true }
-rpm = { workspace = true }
 include_dir = "0.7.4"
 flate2 = "1.1.2"
 tar = "0.4.45"
@@ -182,8 +171,6 @@ name = "dx"
 
 [dev-dependencies]
 escargot = "0.5"
-indoc = "2.0.6"
-pretty_assertions = { workspace = true }
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/dx-{ target }{ archive-suffix }"

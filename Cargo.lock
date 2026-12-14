@@ -3114,6 +3114,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dioxus-check"
+version = "0.8.0-alpha.4"
+dependencies = [
+ "indoc",
+ "owo-colors",
+ "pretty_assertions",
+ "proc-macro2",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "dioxus-cli"
 version = "0.8.0-alpha.4"
 dependencies = [
@@ -3143,6 +3154,7 @@ dependencies = [
  "ctrlc",
  "depinfo",
  "dioxus-autofmt",
+ "dioxus-check",
  "dioxus-cli-config",
  "dioxus-cli-telemetry",
  "dioxus-component-manifest",
@@ -3156,6 +3168,7 @@ dependencies = [
  "dirs 6.0.0",
  "dunce",
  "dx-asset-optimizer",
+ "dx-bundler",
  "dx-env",
  "dx-wire-format",
  "escargot",
@@ -3169,35 +3182,26 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
- "icns",
  "ignore",
- "image",
  "include_dir",
- "indoc",
  "itertools 0.14.0",
  "krates",
  "log",
  "manganis",
  "manganis-core",
- "md5",
  "mimalloc",
  "notify",
  "nucleo",
  "object",
  "open",
- "owo-colors",
  "path-absolutize",
  "pdb",
  "plist",
- "png 0.17.16",
- "pretty_assertions",
  "prettyplease",
- "proc-macro2",
  "ratatui",
  "rayon",
  "regex",
  "reqwest",
- "rpm",
  "rustls",
  "schemars",
  "self-replace",
@@ -4461,6 +4465,38 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "dx-bundler"
+version = "0.8.0-alpha.4"
+dependencies = [
+ "anyhow",
+ "ar",
+ "clap",
+ "flate2",
+ "handlebars",
+ "icns",
+ "image",
+ "md5",
+ "plist",
+ "png 0.17.16",
+ "reqwest",
+ "rpm",
+ "rustls",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha1 0.10.6",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+ "walkdir",
+ "webpki-roots",
+ "zip",
 ]
 
 [[package]]

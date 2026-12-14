@@ -39,6 +39,15 @@ fn cargo_build_dir(metadata: &krates::cm::Metadata) -> PathBuf {
         .to_path_buf()
 }
 
+fn has_dioxus_version_mismatch(dx: &Version, dioxus_versions: &[Version]) -> bool {
+    let dx_version = (dx.major, dx.minor, &dx.build);
+    let versions = dioxus_versions.iter().map(|v| (v.major, v.minor, &v.build));
+
+    versions.clone().min().is_some_and(|min| dx_version < min)
+        || versions.max().is_some_and(|max| dx_version > max)
+        || dioxus_versions.iter().any(|v| v.pre != dx.pre)
+}
+
 /// Process-wide cache of the loaded workspace. `Workspace::current()` populates this on first
 /// call; `Workspace::reload()` clears and repopulates it after `cargo metadata` could have gone
 /// stale (e.g. user-edited `Cargo.toml` triggers a full rebuild).
@@ -228,20 +237,7 @@ impl Workspace {
         tracing::trace!("dx version: {}", dx_semver);
         tracing::trace!("dioxus versions: {:?}", dioxus_versions);
 
-        // if there are no dioxus versions in the workspace, we don't need to check anything
-        // dx is meant to be compatible with non-dioxus projects too.
-        if dioxus_versions.is_empty() {
-            return;
-        }
-
-        let min = dioxus_versions.iter().min().unwrap();
-        let max = dioxus_versions.iter().max().unwrap();
-
-        // If the minimum dioxus version is greater than the current cli version, warn the user
-        if min > &dx_semver
-            || max < &dx_semver
-            || dioxus_versions.iter().any(|f| f.pre != dx_semver.pre)
-        {
+        if has_dioxus_version_mismatch(&dx_semver, &dioxus_versions) {
             tracing::error!(
                 r#"🚫dx and dioxus versions are incompatible!
                   • dx version: {dx_semver}
@@ -705,7 +701,8 @@ impl std::fmt::Debug for Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::cargo_build_dir;
+    use super::{cargo_build_dir, has_dioxus_version_mismatch};
+    use krates::semver::Version;
     use std::path::PathBuf;
 
     fn metadata(build_directory: Option<&str>) -> krates::cm::Metadata {
@@ -741,5 +738,62 @@ mod tests {
             cargo_build_dir(&metadata(None)),
             PathBuf::from("/workspace/target")
         );
+    }
+
+    #[test]
+    fn dioxus_version_check_ignores_patch_differences() {
+        let dx = Version::parse("0.7.2").unwrap();
+        for version in ["0.7.1", "0.7.3"] {
+            assert!(!has_dioxus_version_mismatch(
+                &dx,
+                &[Version::parse(version).unwrap()]
+            ));
+        }
+    }
+
+    #[test]
+    fn dioxus_version_check_detects_major_and_minor_mismatches() {
+        let dx = Version::parse("0.7.2").unwrap();
+        for version in ["0.6.99", "0.8.0", "1.7.2"] {
+            assert!(has_dioxus_version_mismatch(
+                &dx,
+                &[Version::parse(version).unwrap()]
+            ));
+        }
+    }
+
+    #[test]
+    fn dioxus_version_check_preserves_prerelease_matching() {
+        let dx = Version::parse("0.7.2-alpha.1").unwrap();
+        let same_prerelease = Version::parse("0.7.3-alpha.1").unwrap();
+        let different_prerelease = Version::parse("0.7.3-alpha.2").unwrap();
+        assert!(!has_dioxus_version_mismatch(
+            &dx,
+            std::slice::from_ref(&same_prerelease)
+        ));
+        assert!(has_dioxus_version_mismatch(
+            &dx,
+            &[same_prerelease, different_prerelease]
+        ));
+    }
+
+    #[test]
+    fn dioxus_version_check_preserves_build_metadata_ordering() {
+        let dx = Version::parse("0.7.2+build.1").unwrap();
+        let version = Version::parse("0.7.2+build.2").unwrap();
+        assert!(has_dioxus_version_mismatch(&dx, &[version]));
+    }
+
+    #[test]
+    fn dioxus_version_check_accepts_empty_workspaces_and_ranges() {
+        let dx = Version::parse("0.7.2").unwrap();
+        assert!(!has_dioxus_version_mismatch(&dx, &[]));
+        assert!(!has_dioxus_version_mismatch(
+            &dx,
+            &[
+                Version::parse("0.6.1").unwrap(),
+                Version::parse("0.8.1").unwrap()
+            ]
+        ));
     }
 }

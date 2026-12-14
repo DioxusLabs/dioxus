@@ -9,6 +9,7 @@ members = [
     "packages/fuzz",
     "packages/dx",
     "packages/dx-asset-optimizer",
+    "packages/dx-bundler",
     "packages/cli-config",
     "packages/dx-env",
     "packages/cli-telemetry",
@@ -27,6 +28,7 @@ members = [
     "packages/interpreter",
     "packages/liveview",
     "packages/autofmt",
+    "packages/check",
     "packages/devtools-types",
     "packages/devtools",
     "packages/document",
@@ -151,6 +153,7 @@ dioxus-desktop = { path = "packages/desktop", version = "=0.8.0-alpha.4", defaul
 dioxus-interpreter-js = { path = "packages/interpreter", version = "=0.8.0-alpha.4" }
 dioxus-liveview = { path = "packages/liveview", version = "=0.8.0-alpha.4" }
 dioxus-autofmt = { path = "packages/autofmt", version = "=0.8.0-alpha.4" }
+dioxus-check = { path = "packages/check", version = "=0.8.0-alpha.4" }
 dioxus-rsx = { path = "packages/rsx", version = "=0.8.0-alpha.4" }
 dioxus-rsx-hotreload = { path = "packages/rsx-hotreload", version = "=0.8.0-alpha.4" }
 dioxus-rsx-rosetta = { path = "packages/rsx-rosetta", version = "=0.8.0-alpha.4" }
@@ -176,8 +179,9 @@ lazy-js-bundle = { path = "packages/lazy-js-bundle", version = "=0.8.0-alpha.4" 
 
 # cli
 dioxus-cli-telemetry = { path = "packages/cli-telemetry", version = "=0.8.0-alpha.4" }
-dx-env = { path = "packages/dx-env", version = "=0.8.0-alpha.4" }
 dx-asset-optimizer = { path = "packages/dx-asset-optimizer", version = "=0.8.0-alpha.4" }
+dx-bundler = { path = "packages/dx-bundler", version = "=0.8.0-alpha.4" }
+dx-env = { path = "packages/dx-env", version = "=0.8.0-alpha.4" }
 dioxus-cli-config = { path = "packages/cli-config", version = "=0.8.0-alpha.4" }
 
 # subsecond
