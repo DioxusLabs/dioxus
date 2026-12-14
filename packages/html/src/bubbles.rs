@@ -21,7 +21,7 @@ pub fn event_bubbles(evt: &str) -> bool {
         "change" => true,
         "input" => true,
         "beforeinput" => true,
-        "invalid" => true,
+        "invalid" => false,
         "reset" => true,
         "submit" => true,
         "auxclick" => true,
@@ -31,7 +31,7 @@ pub fn event_bubbles(evt: &str) -> bool {
         "dblclick" => true,
         "drag" => true,
         "dragend" => true,
-        "dragenter" => false,
+        "dragenter" => true,
         "dragexit" => false,
         "dragleave" => true,
         "dragover" => true,
@@ -96,5 +96,20 @@ pub fn event_bubbles(evt: &str) -> bool {
         "mounted" => false,
         "visible" => false,
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::event_bubbles;
+
+    #[test]
+    fn invalid_does_not_bubble() {
+        assert!(!event_bubbles("invalid"));
+    }
+
+    #[test]
+    fn dragenter_bubbles() {
+        assert!(event_bubbles("dragenter"));
     }
 }
