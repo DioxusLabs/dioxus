@@ -144,15 +144,15 @@ test("mounted pointer capture retargets movement until released", async ({ page 
   await page.goto("http://localhost:9990");
 
   const target = page.locator("#pointer-capture");
-  const outside = await page.locator("#pointer-capture-outside").boundingBox();
+  const outside = page.locator("#pointer-capture-outside");
   await target.hover();
   await page.mouse.down();
   await expect(target).toHaveText("captured");
 
-  await page.mouse.move(outside.x + 5, outside.y + 5);
+  await outside.hover({ position: { x: 5, y: 5 }, force: true });
   await expect(target).toHaveText("released");
 
-  await page.mouse.move(outside.x + 10, outside.y + 5);
+  await outside.hover({ position: { x: 10, y: 5 } });
   await expect(target).toHaveText("outside");
   await page.mouse.up();
 });
