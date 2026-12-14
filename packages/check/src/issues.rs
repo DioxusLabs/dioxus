@@ -229,7 +229,7 @@ impl std::fmt::Display for Issue {
 
 #[cfg(test)]
 mod tests {
-    use crate::check::check_file;
+    use crate::check_file;
     use indoc::indoc;
     use pretty_assertions::assert_eq;
 
