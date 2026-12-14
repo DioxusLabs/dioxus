@@ -43,6 +43,7 @@ fn app() -> Element {
             test_key_up_div {}
             test_key_press_div {}
             test_global_keydown {}
+            test_global_click_and_resize {}
             test_focus_in_div {}
             test_focus_out_div {}
             test_form_input {}
@@ -102,6 +103,137 @@ fn test_global_keydown() -> Element {
     });
     rsx! {
         div { id: "global-keydown", onmounted: move |_| mounted.set(true) }
+    }
+}
+
+fn test_global_click_and_resize() -> Element {
+    use_hook(|| utils::EXPECTED_EVENTS.with_mut(|x| *x += 1));
+    let mut mounted = use_signal(|| false);
+    let mut viewport_events = use_signal(|| 0);
+    let mut viewport_width = use_signal(|| 0.0);
+
+    use_window_listener!(
+        click,
+        move |event| {
+            if event.client_coordinates().x == 101.0 {
+                event.prevent_default();
+            }
+        },
+        capture: true,
+    );
+    use_document_listener!(click, move |event| {
+        if event.client_coordinates().x == 102.0 {
+            event.prevent_default();
+        }
+    });
+    use_window_listener!(click, move |event| {
+        if event.client_coordinates().x == 103.0 {
+            event.prevent_default();
+        }
+    });
+    use_window_listener!(
+        resize,
+        move |event| {
+            viewport_events += 1;
+            viewport_width.set(event.width());
+        },
+        capture: true,
+    );
+    use_effect(move || {
+        if mounted() {
+            spawn(async move {
+                let (failures, window_width): (Vec<String>, f64) = document::eval(
+                    r##"
+                        const interpreter = window.interpreter;
+                        const delay = () => new Promise(resolve => setTimeout(resolve, 10));
+                        for (let i = 0; i < 200 && interpreter.globalEventListeners.size < 5; i++) await delay();
+                        if (interpreter.globalEventListeners.size < 5) {
+                            return [["global listeners did not register"], window.innerWidth];
+                        }
+
+                        const failures = [];
+                        const calls = [];
+                        const send = interpreter.sendIpcMessage;
+                        const fetch = interpreter.fetchAgainstHost;
+                        interpreter.sendIpcMessage = function(method, params) {
+                            if (method === "browser_open" && params.href === "#global-click-link") {
+                                calls.push(method);
+                            } else {
+                                return send.call(this, method, params);
+                            }
+                        };
+                        interpreter.fetchAgainstHost = function(path, data) {
+                            if (path === "__file_dialog" && data.target_name === "global-click-file") {
+                                calls.push(path);
+                                return Promise.resolve(new Response(JSON.stringify({ values: [] })));
+                            }
+                            return fetch.call(this, path, data);
+                        };
+                        try {
+                            for (const [id, action] of [
+                                ["global-click-link", "browser_open"],
+                                ["global-click-file", "__file_dialog"],
+                            ]) {
+                                const element = document.getElementById(id);
+                                for (const [clientX, phase] of [
+                                    [101, "window capture"],
+                                    [102, "document bubble"],
+                                    [103, "window bubble"],
+                                    [104, "uncancelled"],
+                                ]) {
+                                    calls.length = 0;
+                                    const result = element.dispatchEvent(new MouseEvent("click", {
+                                        bubbles: true, cancelable: true, clientX,
+                                    }));
+                                    await delay();
+                                    const expectedAction = phase === "uncancelled" ? action : "";
+                                    if (result !== false || calls.join(",") !== expectedAction) {
+                                        failures.push(`${action} ${phase}: dispatch returned ${result}, calls: ${calls}`);
+                                    }
+                                }
+                            }
+                        } finally {
+                            interpreter.sendIpcMessage = send;
+                            interpreter.fetchAgainstHost = fetch;
+                        }
+
+                        const form = document.createElement("form");
+                        form.innerHTML = '<input name="required" required><button type="button">Click</button>';
+                        let invalid = 0;
+                        let formData = 0;
+                        form.addEventListener("invalid", () => invalid++, true);
+                        form.addEventListener("formdata", () => formData++);
+                        // Leave the delegated element-event path out of this click.
+                        document.body.append(form);
+                        form.querySelector("button").click();
+                        form.remove();
+                        if (invalid || formData) failures.push(`global click serialized form data (${invalid}, ${formData})`);
+
+                        document.getElementById("global-click-link").dispatchEvent(new CustomEvent("resize"));
+                        window.dispatchEvent(new Event("resize"));
+                        return [failures, window.innerWidth];
+                    "##,
+                )
+                .join()
+                .await
+                .unwrap();
+                assert!(failures.is_empty(), "{}", failures.join("\n"));
+                assert_eq!(*viewport_events.peek(), 1, "only window resize should fire");
+                assert_eq!(*viewport_width.peek(), window_width);
+                RECEIVED_EVENTS.with_mut(|x| *x += 1);
+            });
+        }
+    });
+
+    rsx! {
+        a {
+            id: "global-click-link",
+            href: "#global-click-link",
+            onclick: |_| {},
+            onmounted: move |_| mounted.set(true),
+            "Link"
+        }
+        input { id: "global-click-file", r#type: "file", name: "global-click-file", onchange: |_| {} }
     }
 }
 

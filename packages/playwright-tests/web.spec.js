@@ -123,6 +123,11 @@ test("global listeners respect capture, passive, and disable", async ({ page }) 
   expect(await dispatch("#listener-toggle")).toBe(true);
   await expect(order).toHaveText("window:document:window:");
 
+  const element = page.locator("#listener-resize-element");
+  await element.evaluate((node) => { node.style.width = "343px"; });
+  await expect(element).toHaveText("343");
+  await expect(page.locator("#listener-viewport")).toBeEmpty();
+
   await page.setViewportSize({ width: 800, height: 600 });
   await expect(page.locator("#listener-viewport")).toHaveText("800x600");
 });

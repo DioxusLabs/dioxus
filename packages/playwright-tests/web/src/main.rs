@@ -75,9 +75,12 @@ fn GlobalListeners() -> Element {
     let mut enabled = use_signal(|| true);
     let mut order = use_signal(String::new);
     let mut viewport = use_signal(String::new);
-    use_window_listener!(resize, move |event| {
-        viewport.set(format!("{}x{}", event.width(), event.height()));
-    });
+    let mut element_width = use_signal(|| 0);
+    use_window_listener!(
+        resize,
+        move |event| viewport.set(format!("{}x{}", event.width(), event.height())),
+        capture: true,
+    );
     use_window_listener!(
         keydown,
         move |event| {
@@ -105,6 +108,12 @@ fn GlobalListeners() -> Element {
         div { id: "listener-order", "{order}" }
         div { id: "listener-enabled", "{enabled}" }
         div { id: "listener-viewport", "{viewport}" }
+        div {
+            id: "listener-resize-element",
+            width: "120px",
+            onresize: move |event| element_width.set(event.get_border_box_size().unwrap().width as u32),
+            "{element_width}"
+        }
     }
 }
 

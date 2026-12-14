@@ -136,12 +136,16 @@ impl WebDocument {
         };
         let capture = options.capture;
         let passive = options.passive;
+        let window_resize = kind == EventTargetKind::Window && name == "resize";
         let handler = Closure::<dyn Fn(web_sys::Event)>::new(move |event: web_sys::Event| {
+            let event_target = event.target();
+            if window_resize && event_target != event.current_target() {
+                return;
+            }
             if !event_type_matches(name, &event, kind) {
                 return;
             }
-            let Some(element) = event
-                .target()
+            let Some(element) = event_target
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
                 .or_else(|| document.document_element())
             else {
