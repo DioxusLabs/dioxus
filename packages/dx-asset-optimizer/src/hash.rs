@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::opt::{
+use crate::{
     css::hash_scss,
     file::{ResolvedAssetType, resolve_asset_options},
     js::hash_js,
@@ -50,7 +50,7 @@ fn hash_file(options: &AssetOptions, source: &Path) -> anyhow::Result<AssetHash>
     options.hash(&mut hash);
 
     // Hash the version of the CLI
-    hash.write(crate::dx_build_info::PKG_VERSION.as_bytes());
+    hash.write(env!("CARGO_PKG_VERSION").as_bytes());
     hash_file_with_options(options, source, &mut hash)?;
 
     let hash = hash.finish();
@@ -133,7 +133,7 @@ pub(crate) fn hash_file_contents(source: &Path, hasher: &mut impl Hasher) -> any
 }
 
 /// Add a hash to the asset, or log an error if it fails
-pub(crate) fn add_hash_to_asset(asset: &mut BundledAsset) {
+pub fn add_hash_to_asset(asset: &mut BundledAsset) {
     let source = asset.absolute_source_path();
     match AssetHash::hash_file_contents(asset.options(), source) {
         Ok(hash) => {
