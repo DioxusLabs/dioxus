@@ -1,0 +1,30 @@
+[package]
+name = "dioxus-check"
+version = { workspace = true }
+edition = "2024"
+authors = ["Jonathan Kelley"]
+description = "Static analysis for Dioxus Rust source files"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/DioxusLabs/dioxus/"
+homepage = "https://dioxuslabs.com"
+keywords = ["dioxus", "static-analysis", "lint"]
+
+[dependencies]
+owo-colors = { workspace = true, features = ["supports-colors"] }
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+syn = { workspace = true, features = [
+    "full",
+    "extra-traits",
+    "visit",
+    "visit-mut",
+] }
+
+[dev-dependencies]
+indoc = "2.0.6"
+pretty_assertions = { workspace = true }
+
+[package.metadata.docs.rs]
+cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
+
+[lints]
+workspace = true

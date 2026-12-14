@@ -1,15 +1,15 @@
+//! Static analysis for Dioxus Rust source files.
+
 mod issues;
 mod metadata;
 
 use std::path::PathBuf;
 use syn::{Pat, spanned::Spanned, visit::Visit};
 
-use {
-    issues::{Issue, IssueReport},
-    metadata::{
-        AnyLoopInfo, AsyncInfo, ClosureInfo, ComponentInfo, ConditionalInfo, FnInfo, ForInfo,
-        HookInfo, IfInfo, LoopInfo, MatchInfo, Span, WhileInfo,
-    },
+pub use issues::{Issue, IssueReport};
+pub use metadata::{
+    AnyLoopInfo, AsyncInfo, ClosureInfo, ComponentInfo, ConditionalInfo, FnInfo, ForInfo, HookInfo,
+    IfInfo, LineColumn, LoopInfo, MatchInfo, Span, WhileInfo,
 };
 
 struct VisitHooks {
@@ -27,6 +27,10 @@ impl VisitHooks {
 }
 
 /// Checks a Dioxus file for issues.
+///
+/// # Panics
+///
+/// Panics if `file_content` cannot be parsed as a Rust source file.
 pub fn check_file(path: PathBuf, file_content: &str) -> IssueReport {
     let file = syn::parse_file(file_content).unwrap();
     let mut visit_hooks = VisitHooks::new();
@@ -291,7 +295,7 @@ impl<'ast> syn::visit::Visit<'ast> for VisitHooks {
 
 #[cfg(test)]
 mod tests {
-    use crate::check::metadata::{
+    use crate::metadata::{
         AnyLoopInfo, ClosureInfo, ConditionalInfo, ForInfo, HookInfo, IfInfo, LineColumn, LoopInfo,
         MatchInfo, Span, WhileInfo,
     };
