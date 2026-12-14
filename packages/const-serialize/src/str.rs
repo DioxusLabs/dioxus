@@ -159,7 +159,11 @@ impl ConstStr {
     /// Split the string at the last occurrence of a character
     pub const fn rsplit_once(&self, char: char) -> Option<(Self, Self)> {
         let str = self.as_str();
-        let mut index = str.len() - 1;
+        // An empty string contains no characters, so there is nothing to split on.
+        let mut index = match str.len().checked_sub(1) {
+            Some(index) => index,
+            None => return None,
+        };
         // First find the bytes we are searching for
         let (char_bytes, len) = char_to_bytes(char);
         let (char_bytes, _) = char_bytes.split_at(len);
@@ -287,6 +291,16 @@ impl Hash for ConstStr {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.as_str().hash(state);
     }
+}
+
+#[test]
+fn test_rsplit_once_empty() {
+    // `rsplit_once` on an empty string must behave like `str::rsplit_once` and
+    // `ConstStr::split_once`, returning `None` instead of panicking.
+    let empty = ConstStr::new("");
+    assert_eq!(empty.rsplit_once(' '), None);
+    assert_eq!(empty.split_once(' '), None);
+    assert_eq!("".rsplit_once(' '), None);
 }
 
 #[test]
