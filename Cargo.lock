@@ -4055,6 +4055,7 @@ dependencies = [
  "askama_escape",
  "dioxus",
  "dioxus-core",
+ "dioxus-html",
  "dioxus-vdom",
  "rustc-hash 2.1.2",
 ]
