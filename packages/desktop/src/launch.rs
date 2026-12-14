@@ -136,6 +136,7 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                     IpcMethod::UserEvent => {}
                     IpcMethod::Query => app.handle_query_msg(msg, id),
                     IpcMethod::BrowserOpen => app.handle_browser_open(msg),
+                    IpcMethod::GlobalEvent => app.handle_global_event_msg(msg, id),
                     IpcMethod::Other(_) => {}
                 },
             },
