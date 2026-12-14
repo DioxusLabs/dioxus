@@ -208,9 +208,9 @@ impl VNode {
         state.dom.clear_mounted_dynamic_node_slot(mount, idx);
 
         if let Some(to) = state.to.as_deref_mut() {
-            let site = live_first
-                .map(InsertionSite::before)
-                .unwrap_or_else(|| insertion_site_for_slot(mount, slot, state.dom, context));
+            let site = live_first.map(InsertionSite::before).unwrap_or_else(|| {
+                insertion_site_for_slot(mount, slot, state.dom, context.clone())
+            });
             let runtime = state.dom.runtime.clone();
             let dom = &mut *state.dom;
             site.create_and_place_with_result(to, runtime, |to| {
