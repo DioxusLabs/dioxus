@@ -141,13 +141,6 @@ macro_rules! with_html_event_groups {
                 ]]
                 Form(FormData),
 
-                #[convert = convert_image_data]
-                #[events = [
-                    onerror => error,
-                    onload => load,
-                ]]
-                Image(ImageData),
-
                 #[convert = convert_keyboard_data]
                 #[events = [
                     onkeydown => keydown,
@@ -155,6 +148,13 @@ macro_rules! with_html_event_groups {
                     onkeyup => keyup,
                 ]]
                 Keyboard(KeyboardData),
+
+                #[convert = convert_load_data]
+                #[events = [
+                    onerror => error,
+                    onload => load,
+                ]]
+                Load(LoadData),
 
                 #[convert = convert_media_data]
                 #[events = [
