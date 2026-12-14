@@ -194,13 +194,10 @@
 //! - xbuild: <https://github.com/rust-mobile/xbuild/blob/master/xbuild/src/command/build.rs>
 
 use super::HotpatchModuleCache;
+use crate::WorkspaceRustcArgs;
 use crate::{
     AndroidTools, BuildContext, BuildId, BundleFormat, DX_RUSTC_WRAPPER_ENV_VAR, DioxusConfig,
     LinkAction, Platform, Renderer, Result, RustcArgs, TargetArgs, Workspace,
-};
-use crate::{
-    WorkspaceRustcArgs,
-    opt::{AppManifest, process_file_to},
 };
 use anyhow::{Context, bail};
 use cargo_metadata::diagnostic::Diagnostic;
@@ -208,6 +205,7 @@ use cargo_toml::{DebugSetting, Profile, Profiles, StripSetting};
 use depinfo::RustcDepInfo;
 use dioxus_cli_config::APP_TITLE_ENV;
 use dx_env::{ASSET_ROOT_ENV, PRODUCT_NAME_ENV, legacy_env_name};
+use dx_opt::{AppManifest, process_file_to};
 use krates::{NodeId, cm::TargetKind};
 use manganis::BundledAsset;
 use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
@@ -1431,7 +1429,7 @@ impl BuildRequest {
         let needs_swift_packages = matches!(self.bundle, BundleFormat::Ios | BundleFormat::MacOS);
 
         if skip_assets && !needs_android_artifacts && !needs_swift_packages {
-            return Ok(AppManifest::new());
+            return Ok(AppManifest::new(crate::VERSION.as_str()));
         }
 
         ctx.status_extracting_assets();

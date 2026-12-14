@@ -1,9 +1,10 @@
+use crate::BuildPhaseProfile;
 use crate::{
     BuildArtifacts, BuildRequest, BuildStage, BuilderUpdate, BundleFormat, ProgressRx, ProgressTx,
     Result, StructuredOutput, serve::WebServer, verbosity_or_default,
 };
-use crate::{BuildPhaseProfile, opt::process_file_to};
 use anyhow::{Context, Error, bail};
+use dx_opt::process_file_to;
 use futures_util::{FutureExt, future::OptionFuture, pin_mut};
 use itertools::Itertools;
 use std::{

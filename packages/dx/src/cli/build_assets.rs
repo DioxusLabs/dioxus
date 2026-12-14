@@ -1,8 +1,8 @@
 use std::{fs::create_dir_all, path::PathBuf};
 
-use crate::opt::process_file_to;
 use crate::{Result, StructuredOutput};
 use clap::Parser;
+use dx_opt::process_file_to;
 use tracing::debug;
 
 #[derive(Clone, Debug, Parser)]

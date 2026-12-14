@@ -18,7 +18,6 @@ mod esbuild;
 mod fastfs;
 mod http_client;
 mod logging;
-mod opt;
 mod platform;
 mod rustcwrapper;
 mod serve;

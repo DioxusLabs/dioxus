@@ -1,0 +1,31 @@
+[package]
+name = "dx-opt"
+edition = "2024"
+version.workspace = true
+description = "Asset optimization and hashing for the Dioxus CLI"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/DioxusLabs/dioxus/"
+homepage = "https://dioxuslabs.com"
+rust-version = "1.96.1"
+
+[dependencies]
+anyhow = { workspace = true }
+codemap = "0.1.3"
+grass = "0.13.4"
+image = { workspace = true, features = ["default"] }
+imagequant = "4.4.0"
+lightningcss = { version = "1.0.0-alpha.72", default-features = false, features = ["browserslist", "into_owned"] }
+manganis = { workspace = true }
+manganis-core = { workspace = true }
+mozjpeg = { version = "0.10.13", default-features = false, features = ["parallel"] }
+png = "0.17.16"
+rayon = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
