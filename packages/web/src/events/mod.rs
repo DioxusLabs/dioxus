@@ -1,11 +1,9 @@
 use before_input::WebBeforeInputData;
 use clipboard::WebClipboardData;
 use dioxus_html::{
-    BeforeInputData, ClipboardData, DragData, FormData, HtmlEventConverter, ImageData,
-    PlatformEventData,
+    BeforeInputData, ClipboardData, DragData, FormData, HtmlEventConverter, PlatformEventData,
 };
 use form::WebFormData;
-use load::WebImageEvent;
 use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, Event};
 
@@ -124,14 +122,8 @@ macro_rules! with_web_event_converters {
                 let event = downcast_event(event);
                 FormData::new(WebFormData::new(event.element.clone(), event.raw.clone()))
             };
-            convert_image_data(ImageData) => web_sys::Event => |event| {
-                let event = downcast_event(event);
-                ImageData::new(WebImageEvent::new(
-                    event.raw.clone(),
-                    event.raw.type_() == "error",
-                ))
-            };
             convert_keyboard_data(KeyboardData) => web_sys::KeyboardEvent;
+            convert_load_data(LoadData) => web_sys::Event;
             convert_media_data(MediaData) => web_sys::Event;
             convert_mounted_data(MountedData) => web_sys::Element => |event| {
                 #[cfg(feature = "mounted")]

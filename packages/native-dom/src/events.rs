@@ -13,7 +13,7 @@ use dioxus_html::{
     DragData, FileData, FocusData, FormData, FormValue, HasDataTransferData, HasDragData,
     HasFileData, HasFocusData, HasFormData, HasKeyboardData, HasMouseData, HasPointerData,
     HasResizeData, HasScrollData, HasTouchData, HasTouchPointData, HasWheelData,
-    HtmlEventConverter, ImageData, KeyboardData, MediaData, MountedData, MountedError,
+    HtmlEventConverter, KeyboardData, LoadData, MediaData, MountedData, MountedError,
     MountedResult, MouseData, NativeDataTransfer, NativeFileData, PlatformEventData, PointerData,
     RenderedElementBacking, ResizeData, ResizeResult, ScrollBehavior, ScrollData,
     ScrollLogicalPosition, ScrollToOptions, SelectionData, ToggleData, TouchData, TouchPoint,
@@ -96,8 +96,8 @@ impl HtmlEventConverter for NativeConverter {
         event.downcast::<NativeDragData>().unwrap().clone().into()
     }
 
-    fn convert_image_data(&self, _event: &PlatformEventData) -> ImageData {
-        unimplemented!("todo: convert_image_data in dioxus-native. requires support in blitz")
+    fn convert_load_data(&self, _event: &PlatformEventData) -> LoadData {
+        unimplemented!("todo: convert_load_data in dioxus-native. requires support in blitz")
     }
 
     fn convert_media_data(&self, _event: &PlatformEventData) -> MediaData {
