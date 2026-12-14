@@ -36,9 +36,9 @@ use std::{
 };
 
 use crate::Result;
-use crate::opt::AppManifest;
 use anyhow::{Context, bail};
 use const_serialize::{ConstVec, deserialize_const, serialize_const};
+use dx_asset_optimizer::{AppManifest, add_hash_to_asset};
 use manganis::BundledAsset;
 use manganis_core::SymbolData;
 use object::{File, Object, ObjectSection, ObjectSymbol, ReadCache, ReadRef, Section, Symbol};
@@ -583,9 +583,7 @@ pub(crate) async fn extract_symbols_from_file(path: impl AsRef<Path>) -> Result<
     }
 
     // Add the hash to each asset in parallel
-    assets
-        .par_iter_mut()
-        .for_each(crate::opt::add_hash_to_asset);
+    assets.par_iter_mut().for_each(add_hash_to_asset);
 
     // Write back only assets to the binary file (permissions are not modified)
     for entry in write_entries {
@@ -642,7 +640,7 @@ pub(crate) async fn extract_symbols_from_file(path: impl AsRef<Path>) -> Result<
         }
     }
 
-    let mut manifest = AppManifest::new();
+    let mut manifest = AppManifest::new(crate::VERSION.as_str());
 
     for asset in assets {
         manifest.insert_asset(asset);
