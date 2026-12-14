@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::Context;
 use manganis_core::JsAssetOptions;
 
-use crate::opt::hash::hash_file_contents;
+use crate::hash::hash_file_contents;
 pub(crate) fn process_js(
     js_options: &JsAssetOptions,
     source: &Path,

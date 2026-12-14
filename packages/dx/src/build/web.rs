@@ -34,11 +34,9 @@
 //! ```
 
 use crate::{BuildContext, BundleFormat, Result, TraceSrc, WasmBindgen, WasmOptConfig};
-use crate::{
-    BuildMode, BuildRequest,
-    opt::{AppManifest, js_is_module},
-};
+use crate::{BuildMode, BuildRequest};
 use anyhow::Context;
+use dx_asset_optimizer::{AppManifest, js_is_module};
 use dx_env::format_base_path_meta_element;
 use manganis::AssetOptions;
 use manganis_core::AssetVariant;

@@ -91,13 +91,14 @@ Renderers, fullstack, and the `dioxus` umbrella that ties them together with `la
 | `fullstack-macro` | `dioxus-fullstack-macro` | The server-function macros. |
 | `fullstack-server` | `dioxus-server` | Server side of fullstack on Axum: SSR with streaming and hydration, server-function routing, incremental static generation. |
 
-## CLI (11 crates)
+## CLI (12 crates)
 
 `dx` and the crates only it (or its tooling) uses. Nothing in the stack above depends on these.
 
 | Directory | Crate | What it is |
 | --- | --- | --- |
 | `dx` | `dioxus-cli` | The `dx` binary: create, build, bundle, `serve` (devserver, hot-reload, subsecond), translate, components. |
+| `dx-asset-optimizer` | `dx-asset-optimizer` | Asset processing, hashing, and manifest types for the Dioxus CLI. |
 | `cli-telemetry` | `dioxus-cli-telemetry` | Anonymous CLI telemetry event types and their wire format. |
 | `dx-wire-format` | `dx-wire-format` | `dx`'s structured (JSON) output: build stages, artifacts and messages for tools driving `dx`. |
 | `depinfo` | `depinfo` | Parser for rustc's `.d` dep-info files, used for hot-reload dependency tracking. |

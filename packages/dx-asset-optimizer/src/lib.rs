@@ -12,16 +12,16 @@ mod image;
 mod js;
 mod json;
 
-pub(crate) use file::process_file_to;
-pub(crate) use hash::add_hash_to_asset;
-pub(crate) use js::js_is_module;
+pub use file::process_file_to;
+pub use hash::add_hash_to_asset;
+pub use js::js_is_module;
 
 /// A manifest of all assets collected from dependencies. This is persisted to disk for users to be
 /// able to pick up the result of asset extraction.
 ///
 /// This will be filled in primarily by incremental compilation artifacts.
 #[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]
-pub(crate) struct AppManifest {
+pub struct AppManifest {
     /// Stable since 0.7.0
     pub cli_version: String,
 
@@ -34,9 +34,9 @@ pub(crate) struct AppManifest {
 }
 
 impl AppManifest {
-    pub fn new() -> Self {
+    pub fn new(cli_version: impl Into<String>) -> Self {
         Self {
-            cli_version: crate::VERSION.to_string(),
+            cli_version: cli_version.into(),
             android_artifacts: Default::default(),
             swift_sources: Default::default(),
             assets: Default::default(),
@@ -101,5 +101,21 @@ impl AppManifest {
             .values()
             .flat_map(|assets| assets.iter())
             .filter(move |asset| seen.insert(asset.bundled_path()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppManifest;
+
+    #[test]
+    fn new_manifest_uses_caller_version_and_starts_empty() {
+        let version = "0.8.0-alpha.4 (abcdef0)";
+        let manifest = AppManifest::new(version);
+
+        assert_eq!(manifest.cli_version, version);
+        assert!(manifest.assets.is_empty());
+        assert!(manifest.android_artifacts.is_empty());
+        assert!(manifest.swift_sources.is_empty());
     }
 }
