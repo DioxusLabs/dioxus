@@ -111,6 +111,16 @@ fn test_global_click_and_resize() -> Element {
     let mut mounted = use_signal(|| false);
     let mut viewport_events = use_signal(|| 0);
     let mut viewport_width = use_signal(|| 0.0);
+    let file_events = use_signal(Vec::new);
+
+    let record_selection = |mut events: Signal<Vec<&'static str>>, source, event: FormEvent| {
+        if let Some(dioxus::html::FormValue::File(Some(file))) =
+            event.get_first("global-click-file")
+        {
+            assert_eq!(file.name(), "selection.jpg");
+            events.write().push(source);
+        }
+    };
 
     use_window_listener!(
         click,
@@ -139,6 +149,14 @@ fn test_global_click_and_resize() -> Element {
         },
         capture: true,
     );
+    use_document_listener!(
+        input,
+        move |event| record_selection(file_events, "document input", event),
+        capture: true,
+    );
+    use_window_listener!(change, move |event| {
+        record_selection(file_events, "window change", event);
+    });
     use_effect(move || {
         if mounted() {
             spawn(async move {
@@ -146,13 +164,14 @@ fn test_global_click_and_resize() -> Element {
                     r##"
                         const interpreter = window.interpreter;
                         const delay = () => new Promise(resolve => setTimeout(resolve, 10));
-                        for (let i = 0; i < 200 && interpreter.globalEventListeners.size < 5; i++) await delay();
-                        if (interpreter.globalEventListeners.size < 5) {
+                        for (let i = 0; i < 200 && interpreter.globalEventListeners.size < 7; i++) await delay();
+                        if (interpreter.globalEventListeners.size < 7) {
                             return [["global listeners did not register"], window.innerWidth];
                         }
 
                         const failures = [];
                         const calls = [];
+                        let fileRequest;
                         const send = interpreter.sendIpcMessage;
                         const fetch = interpreter.fetchAgainstHost;
                         interpreter.sendIpcMessage = function(method, params) {
@@ -165,7 +184,12 @@ fn test_global_click_and_resize() -> Element {
                         interpreter.fetchAgainstHost = function(path, data) {
                             if (path === "__file_dialog" && data.target_name === "global-click-file") {
                                 calls.push(path);
-                                return Promise.resolve(new Response(JSON.stringify({ values: [] })));
+                                fileRequest = data;
+                                const values = data.accept === ".jpg" ? [{
+                                    key: data.target_name,
+                                    file: { path: "/selection.jpg", size: 42, last_modified: 0, content_type: "image/jpeg" },
+                                }] : [];
+                                return Promise.resolve(new Response(JSON.stringify({ values })));
                             }
                             return fetch.call(this, path, data);
                         };
@@ -192,6 +216,32 @@ fn test_global_click_and_resize() -> Element {
                                     }
                                 }
                             }
+
+                            const file = document.getElementById("global-click-file");
+                            const clickFile = () => file.dispatchEvent(new MouseEvent("click", {
+                                bubbles: true, cancelable: true,
+                            }));
+                            file.accept = ".jpg";
+                            file.multiple = true;
+                            file.setAttribute("webkitdirectory", "true");
+                            window.addEventListener("click", () => {
+                                file.accept = ".txt";
+                                file.multiple = false;
+                                file.removeAttribute("webkitdirectory");
+                            }, { once: true });
+                            calls.length = 0;
+                            clickFile();
+                            await delay();
+                            if (calls.join(",") !== "__file_dialog" || fileRequest?.accept !== ".jpg"
+                                || !fileRequest.multiple || !fileRequest.directory) {
+                                failures.push("file dialog did not use click-time settings");
+                            }
+
+                            window.addEventListener("click", () => file.remove(), { once: true });
+                            calls.length = 0;
+                            clickFile();
+                            await delay();
+                            if (calls.length) failures.push("file dialog opened for a detached input");
                         } finally {
                             interpreter.sendIpcMessage = send;
                             interpreter.fetchAgainstHost = fetch;
@@ -220,6 +270,15 @@ fn test_global_click_and_resize() -> Element {
                 assert!(failures.is_empty(), "{}", failures.join("\n"));
                 assert_eq!(*viewport_events.peek(), 1, "only window resize should fire");
                 assert_eq!(*viewport_width.peek(), window_width);
+                assert_eq!(
+                    &*file_events.peek(),
+                    &[
+                        "document input",
+                        "element input",
+                        "element change",
+                        "window change"
+                    ]
+                );
                 RECEIVED_EVENTS.with_mut(|x| *x += 1);
             });
         }
@@ -233,7 +292,13 @@ fn test_global_click_and_resize() -> Element {
             onmounted: move |_| mounted.set(true),
             "Link"
         }
-        input { id: "global-click-file", r#type: "file", name: "global-click-file", onchange: |_| {} }
+        input {
+            id: "global-click-file",
+            r#type: "file",
+            name: "global-click-file",
+            oninput: move |event| record_selection(file_events, "element input", event),
+            onchange: move |event| record_selection(file_events, "element change", event),
+        }
     }
 }
 

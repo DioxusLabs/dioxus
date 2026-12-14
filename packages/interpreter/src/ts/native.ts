@@ -25,6 +25,7 @@ export class NativeInterpreter extends JSChannel_ {
   eventsPath: string;
   private globalEventListeners = new Map<number, () => void>();
   private cancelledClicks = new WeakSet<Event>();
+  private fileSelectionData = new WeakMap<Event, SerializedEvent>();
   headless: boolean;
   kickStylesheets: boolean;
   queuedBytes: ArrayBuffer[] = [];
@@ -80,7 +81,7 @@ export class NativeInterpreter extends JSChannel_ {
       }
       const target_id = getTargetId(target);
       if (target_id === null) return;
-      this.deferClickAction(event, () => this.openFileDialog(event, target, target_id));
+      this.queueFileDialog(event, target, target_id);
     });
 
 
@@ -94,8 +95,8 @@ export class NativeInterpreter extends JSChannel_ {
     super.initialize(root, handler);
   }
 
-  private openFileDialog(event: Event, target: HTMLInputElement, target_id: NodeId) {
-    const contents = serializeEvent(event, target);
+  private queueFileDialog(event: Event, target: HTMLInputElement, target_id: NodeId) {
+    if (event.defaultPrevented) return;
     const target_name = target.getAttribute("name") || "";
     const requestData = {
       event: "change&input",
@@ -105,11 +106,13 @@ export class NativeInterpreter extends JSChannel_ {
       target: target_id,
       bubbles: event.bubbles,
       target_name,
-      values: contents.values,
     };
 
-    this.fetchAgainstHost("__file_dialog", requestData).then(response => response.json()).then(resp => {
-      const formObjects: SerializedFormObject[] = resp.values;
+    this.deferClickAction(event, async () => {
+      if (!target.isConnected) return;
+      const contents = serializeEvent(event, target);
+      const response = await this.fetchAgainstHost("__file_dialog", { ...requestData, values: contents.values });
+      const { values: formObjects }: { values: SerializedFormObject[] } = await response.json();
       const dataTransfer = new DataTransfer();
 
       // Set the file names to their paths so the host can read them later.
@@ -125,13 +128,12 @@ export class NativeInterpreter extends JSChannel_ {
       target.files = dataTransfer.files;
 
       contents.values = formObjects;
-      let body = {
-        data: contents,
-        element: target_id,
-        bubbles: event.bubbles,
-      };
-      this.sendSerializedEvent({ ...body, name: "input" });
-      this.sendSerializedEvent({ ...body, name: "change" });
+      for (const name of ["input", "change"]) {
+        const selection = new Event(name, { bubbles: true, composed: name === "input" });
+        this.fileSelectionData.set(selection, contents);
+        target.dispatchEvent(selection);
+        this.fileSelectionData.delete(selection);
+      }
     });
   }
 
@@ -354,7 +356,7 @@ export class NativeInterpreter extends JSChannel_ {
         if (!(event instanceof MouseEvent)) return;
         data = serializeMouseEvent(event);
       } else {
-        data = serializeEvent(event, event.target ?? target);
+        data = this.fileSelectionData.get(event) ?? serializeEvent(event, event.target ?? target);
       }
       const result = handleVirtualdomEventSync(`${this.baseUri}/__global_events`, JSON.stringify({
         id,
@@ -379,7 +381,7 @@ export class NativeInterpreter extends JSChannel_ {
   handleEvent(event: Event, name: string, bubbles: boolean) {
     const target = event.target!;
     const element = getTargetId(target)!;
-    const contents = serializeEvent(event, target);
+    const contents = this.fileSelectionData.get(event) ?? serializeEvent(event, target);
 
     // Handle the event on the virtualdom and then preventDefault if it also preventsDefault
     // Some listeners
