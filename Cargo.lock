@@ -3496,6 +3496,7 @@ dependencies = [
  "inventory",
  "js-sys",
  "mime",
+ "percent-encoding",
  "pin-project",
  "postcard",
  "reqwest",

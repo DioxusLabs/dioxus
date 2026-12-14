@@ -39,6 +39,7 @@ serde_qs = { workspace = true, default-features = true}
 mime = "0.3.17"
 reqwest = { workspace = true, features = ["json", "rustls-no-provider", "cookies", "stream", "multipart"] }
 url = { workspace =  true }
+percent-encoding = { workspace = true }
 serde_urlencoded = { workspace = true }
 form_urlencoded = { workspace = true }
 axum = { workspace = true, default-features = false, features = ["json", "form", "query", "multipart", "query"] }
@@ -90,6 +91,7 @@ tokio-util = { workspace = true, features = ["codec", "rt"] }
 [dev-dependencies]
 dioxus = { path = "../dioxus", features = ["fullstack", "router"] }
 dioxus-server = { path = "../fullstack-server" }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
 
 [features]
 default = ["ws"]
