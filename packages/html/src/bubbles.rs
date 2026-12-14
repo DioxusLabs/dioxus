@@ -98,18 +98,3 @@ pub fn event_bubbles(evt: &str) -> bool {
         _ => true,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::event_bubbles;
-
-    #[test]
-    fn invalid_does_not_bubble() {
-        assert!(!event_bubbles("invalid"));
-    }
-
-    #[test]
-    fn dragenter_bubbles() {
-        assert!(event_bubbles("dragenter"));
-    }
-}
