@@ -19,7 +19,12 @@ pub(crate) enum Config {
     FormatPrint {},
 
     /// Create a custom html file.
-    CustomHtml {},
+    CustomHtml {
+        /// Overwrite an existing `index.html`.
+        #[clap(long)]
+        #[serde(default)]
+        force: bool,
+    },
 
     /// Set CLI settings.
     #[command(subcommand)]
@@ -99,9 +104,22 @@ impl Config {
                 let workspace = Workspace::current().await?;
                 tracing::info!("{:#?}", workspace.settings);
             }
-            Config::CustomHtml {} => {
+            Config::CustomHtml { force } => {
                 let html_path = crate_root.join("index.html");
-                let mut file = File::create(html_path)?;
+                let mut file = if force {
+                    File::create(html_path)?
+                } else {
+                    match File::create_new(html_path) {
+                        Ok(file) => file,
+                        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                            tracing::warn!(
+                                "custom html file `index.html` already exists, use `--force` to overwrite it."
+                            );
+                            return Ok(StructuredOutput::Success);
+                        }
+                        Err(err) => return Err(err.into()),
+                    }
+                };
                 let content = include_str!("../../assets/web/dev.index.html");
                 file.write_all(content.as_bytes())?;
                 tracing::info!(dx_src = ?TraceSrc::Dev, "🚩 Create custom html file done.");
