@@ -38,7 +38,7 @@ use std::{
 use crate::Result;
 use anyhow::{Context, bail};
 use const_serialize::{ConstVec, deserialize_const, serialize_const};
-use dx_opt::{AppManifest, add_hash_to_asset};
+use dx_asset_optimizer::{AppManifest, add_hash_to_asset};
 use manganis::BundledAsset;
 use manganis_core::SymbolData;
 use object::{File, Object, ObjectSection, ObjectSymbol, ReadCache, ReadRef, Section, Symbol};

@@ -3155,8 +3155,8 @@ dependencies = [
  "dircpy",
  "dirs 6.0.0",
  "dunce",
+ "dx-asset-optimizer",
  "dx-env",
- "dx-opt",
  "dx-wire-format",
  "escargot",
  "flate2",
@@ -4443,14 +4443,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
-name = "dx-env"
-version = "0.8.0-alpha.4"
-dependencies = [
- "wasm-bindgen",
-]
-
-[[package]]
-name = "dx-opt"
+name = "dx-asset-optimizer"
 version = "0.8.0-alpha.4"
 dependencies = [
  "anyhow",
@@ -4468,6 +4461,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "dx-env"
+version = "0.8.0-alpha.4"
+dependencies = [
+ "wasm-bindgen",
 ]
 
 [[package]]

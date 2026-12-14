@@ -2,7 +2,7 @@ use std::{fs::create_dir_all, path::PathBuf};
 
 use crate::{Result, StructuredOutput};
 use clap::Parser;
-use dx_opt::process_file_to;
+use dx_asset_optimizer::process_file_to;
 use tracing::debug;
 
 #[derive(Clone, Debug, Parser)]

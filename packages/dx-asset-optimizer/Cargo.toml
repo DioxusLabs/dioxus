@@ -1,5 +1,5 @@
 [package]
-name = "dx-opt"
+name = "dx-asset-optimizer"
 edition = "2024"
 version.workspace = true
 description = "Asset optimization and hashing for the Dioxus CLI"

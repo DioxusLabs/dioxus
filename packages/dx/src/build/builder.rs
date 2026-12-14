@@ -4,7 +4,7 @@ use crate::{
     Result, StructuredOutput, serve::WebServer, verbosity_or_default,
 };
 use anyhow::{Context, Error, bail};
-use dx_opt::process_file_to;
+use dx_asset_optimizer::process_file_to;
 use futures_util::{FutureExt, future::OptionFuture, pin_mut};
 use itertools::Itertools;
 use std::{

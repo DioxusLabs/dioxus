@@ -8,7 +8,7 @@ members = [
     "packages/oracle",
     "packages/fuzz",
     "packages/dx",
-    "packages/dx-opt",
+    "packages/dx-asset-optimizer",
     "packages/cli-config",
     "packages/dx-env",
     "packages/cli-telemetry",
@@ -177,7 +177,7 @@ lazy-js-bundle = { path = "packages/lazy-js-bundle", version = "=0.8.0-alpha.4" 
 # cli
 dioxus-cli-telemetry = { path = "packages/cli-telemetry", version = "=0.8.0-alpha.4" }
 dx-env = { path = "packages/dx-env", version = "=0.8.0-alpha.4" }
-dx-opt = { path = "packages/dx-opt", version = "=0.8.0-alpha.4" }
+dx-asset-optimizer = { path = "packages/dx-asset-optimizer", version = "=0.8.0-alpha.4" }
 dioxus-cli-config = { path = "packages/cli-config", version = "=0.8.0-alpha.4" }
 
 # subsecond

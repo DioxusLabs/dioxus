@@ -18,7 +18,7 @@ dioxus-html = { workspace = true, features = ["hot-reload"] }
 dioxus-vdom = { workspace = true, features = ["serialize"] }
 dioxus-devtools-types = { workspace = true }
 dx-env = { workspace = true }
-dx-opt = { workspace = true }
+dx-asset-optimizer = { workspace = true }
 dioxus-cli-config = { workspace = true }
 dx-wire-format = { workspace = true }
 wasm-split-cli = { workspace = true }
