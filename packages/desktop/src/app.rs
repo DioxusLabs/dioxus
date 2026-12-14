@@ -313,6 +313,23 @@ impl App {
         view.desktop_context.query.send(result);
     }
 
+    /// Run the passive window and document listeners for an event the webview posted
+    /// without waiting for a response.
+    pub fn handle_global_event_msg(&mut self, msg: IpcMessage, id: WindowId) {
+        let Some(view) = self.webviews.get(&id) else {
+            return;
+        };
+
+        #[cfg(target_os = "android")]
+        let _lock = crate::android_sync_lock::android_runtime_lock();
+        match serde_json::from_value(msg.params()) {
+            Ok(event) => _ = view.edits.handle_global_event(event),
+            Err(error) => {
+                tracing::debug!(%error, "Ignoring malformed Desktop global event message")
+            }
+        }
+    }
+
     #[cfg(all(feature = "devtools", debug_assertions))]
     pub fn handle_hot_reload_msg(&mut self, msg: dioxus_devtools::DevserverMsg) {
         use std::time::Duration;

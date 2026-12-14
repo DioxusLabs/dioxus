@@ -66,8 +66,9 @@ pub(crate) struct WebviewEdits {
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GlobalEventMessage {
-    id: u32,
+pub(crate) struct GlobalEventMessage {
+    /// Every listener the event is for.
+    ids: Vec<u32>,
     data: serde_json::Value,
     bubbles: bool,
 }
@@ -155,31 +156,43 @@ impl WebviewEdits {
         })
     }
 
-    fn handle_global_event(&self, event: GlobalEventMessage) -> SynchronousEventResponse {
+    /// Run every listener the event is for. The data is deserialized once and shared, and the
+    /// event is cancelled if any listener asked for that.
+    pub(crate) fn handle_global_event(
+        &self,
+        event: GlobalEventMessage,
+    ) -> SynchronousEventResponse {
+        let mut response = SynchronousEventResponse::default();
         let Some(context) = self
             .desktop_context
             .get()
             .and_then(|context| context.upgrade())
         else {
-            return SynchronousEventResponse::default();
+            return response;
         };
-        let Some((callback, name, target)) = context.global_listeners.get(event.id) else {
-            return SynchronousEventResponse::default();
-        };
-        let data = match deserialize_event_data(name, target, &event.data) {
-            Ok(data) => data,
-            Err(error) => {
-                tracing::debug!(%error, "Ignoring malformed Desktop global event data");
-                return SynchronousEventResponse::default();
-            }
-        };
-        let result = callback(GlobalEventInput {
-            payload: platform_event_data(&context, data),
-            bubbles: event.bubbles,
-        });
-        SynchronousEventResponse {
-            prevent_default: result.prevent_default,
+        let mut payload = None;
+        for id in event.ids {
+            // A listener may have been removed by an earlier one, or since the event was sent.
+            let Some((callback, name, target)) = context.global_listeners.get(id) else {
+                continue;
+            };
+            let payload = match &payload {
+                Some(payload) => Rc::clone(payload),
+                None => match deserialize_event_data(name, target, &event.data) {
+                    Ok(data) => payload.insert(platform_event_data(&context, data)).clone(),
+                    Err(error) => {
+                        tracing::debug!(%error, "Ignoring malformed Desktop global event data");
+                        return response;
+                    }
+                },
+            };
+            let result = callback(GlobalEventInput {
+                payload,
+                bubbles: event.bubbles,
+            });
+            response.prevent_default |= result.prevent_default;
         }
+        response
     }
 
     pub fn handle_html_event(&self, event: HtmlEvent) -> SynchronousEventResponse {
