@@ -139,6 +139,12 @@ pub fn use_global_listener<Target: GlobalEventTarget>(
 /// ```compile_fail
 /// use dioxus_document::use_global_listener;
 /// ```
+///
+/// ```compile_fail
+/// use dioxus::prelude::*;
+///
+/// use_window_listener!(keydown);
+/// ```
 #[macro_export]
 macro_rules! use_window_listener {
     ($name:ident, $handler:expr $(, $option:ident : $value:expr)* $(,)?) => {
@@ -147,6 +153,7 @@ macro_rules! use_window_listener {
     // Expand while only the event name has been typed so that editors can complete it.
     ($name:ident $(,)?) => {{
         let _ = $crate::__private::WindowTarget.$name();
+        ::core::compile_error!("use_window_listener! requires an event handler");
     }};
     (@register $target:ident, $name:ident, $handler:expr; $($option:ident : $value:expr),*) => {{
         let options = $crate::__private::HookOptions {
@@ -174,6 +181,12 @@ macro_rules! use_window_listener {
 ///     rsx! {}
 /// }
 /// ```
+///
+/// ```compile_fail
+/// use dioxus::prelude::*;
+///
+/// use_document_listener!(click);
+/// ```
 #[macro_export]
 macro_rules! use_document_listener {
     ($name:ident, $handler:expr $(, $option:ident : $value:expr)* $(,)?) => {
@@ -181,6 +194,7 @@ macro_rules! use_document_listener {
     };
     ($name:ident $(,)?) => {{
         let _ = $crate::__private::DocumentTarget.$name();
+        ::core::compile_error!("use_document_listener! requires an event handler");
     }};
 }
 
