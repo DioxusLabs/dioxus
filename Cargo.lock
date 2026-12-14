@@ -3156,6 +3156,7 @@ dependencies = [
  "dircpy",
  "dirs 6.0.0",
  "dunce",
+ "dx-bundler",
  "dx-env",
  "dx-wire-format",
  "escargot",
@@ -3170,7 +3171,6 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
- "icns",
  "ignore",
  "image",
  "imagequant",
@@ -3182,7 +3182,6 @@ dependencies = [
  "log",
  "manganis",
  "manganis-core",
- "md5",
  "mimalloc",
  "mozjpeg",
  "notify",
@@ -3201,7 +3200,6 @@ dependencies = [
  "rayon",
  "regex",
  "reqwest",
- "rpm",
  "rustls",
  "schemars",
  "self-replace",
@@ -4445,6 +4443,38 @@ name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
+name = "dx-bundler"
+version = "0.8.0-alpha.4"
+dependencies = [
+ "anyhow",
+ "ar",
+ "clap",
+ "flate2",
+ "handlebars",
+ "icns",
+ "image",
+ "md5",
+ "plist",
+ "png 0.17.16",
+ "reqwest",
+ "rpm",
+ "rustls",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha1 0.10.6",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+ "walkdir",
+ "webpki-roots",
+ "zip",
+]
 
 [[package]]
 name = "dx-env"
