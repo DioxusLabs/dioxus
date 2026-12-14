@@ -31,6 +31,7 @@ fn app() -> Element {
     rsx! {
         div {
             test_mounted {}
+            test_mounted_svg {}
             test_button {}
             test_mouse_move_div {}
             test_mouse_click_div {}
@@ -74,6 +75,23 @@ fn test_mounted() -> Element {
                 let mut onmounted_triggered_write = onmounted_triggered.write();
                 assert!(!*onmounted_triggered_write);
                 *onmounted_triggered_write = true;
+            }
+        }
+    }
+}
+
+fn test_mounted_svg() -> Element {
+    use_hook(|| utils::EXPECTED_EVENTS.with_mut(|x| *x += 1));
+
+    rsx! {
+        svg {
+            width: "120",
+            height: "80",
+            onmounted: move |evt| async move {
+                let rect = evt.get_client_rect().await.expect("measure the mounted SVG");
+                assert_eq!(rect.width(), 120.0);
+                assert_eq!(rect.height(), 80.0);
+                RECEIVED_EVENTS.with_mut(|x| *x += 1);
             }
         }
     }
