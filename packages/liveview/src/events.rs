@@ -71,9 +71,9 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
             .into()
     }
 
-    fn convert_image_data(&self, event: &PlatformEventData) -> ImageData {
+    fn convert_load_data(&self, event: &PlatformEventData) -> LoadData {
         event
-            .downcast::<SerializedImageData>()
+            .downcast::<SerializedLoadData>()
             .cloned()
             .unwrap()
             .into()
