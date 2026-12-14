@@ -13,7 +13,11 @@ pub(crate) struct IosBundled {
 impl BundleContext<'_> {
     /// Return the already-assembled iOS `.app` bundle produced by the build pipeline.
     pub(crate) async fn bundle_ios_app(&self) -> Result<Vec<PathBuf>> {
-        let app_path = self.build.root_dir();
+        let app_path = self
+            .request
+            .ios_app_dir
+            .as_ref()
+            .context("An iOS app bundle path is required to bundle an iOS app")?;
         if !app_path.exists() {
             bail!(
                 "iOS app bundle not found at {}. Ensure the iOS build completed successfully.",
@@ -21,7 +25,7 @@ impl BundleContext<'_> {
             );
         }
 
-        Ok(vec![app_path])
+        Ok(vec![app_path.clone()])
     }
 
     /// Package a signed iOS `.app` into an App Store distributable `.ipa`.

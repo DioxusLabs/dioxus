@@ -1,5 +1,4 @@
-use crate::bundler::BundleContext;
-use crate::{NSISInstallerMode, WebviewInstallMode, WindowsSettings};
+use crate::{BundleContext, NSISInstallerMode, WebviewInstallMode, WindowsSettings};
 use anyhow::{Context, Result, bail};
 use handlebars::Handlebars;
 use serde_json::Value as JsonValue;
@@ -1253,7 +1252,7 @@ SectionEnd
 #[cfg(test)]
 mod tests {
     use super::{WIX_TEMPLATE, render_template};
-    use crate::bundler::Arch;
+    use crate::Arch;
     use serde_json::json;
     use std::collections::BTreeMap;
 
