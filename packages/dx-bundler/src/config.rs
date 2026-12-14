@@ -4,45 +4,45 @@ use std::path::PathBuf;
 use std::{collections::HashMap, str::FromStr};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
-pub(crate) struct BundleConfig {
+pub struct BundleConfig {
     #[serde(default)]
-    pub(crate) identifier: Option<String>,
+    pub identifier: Option<String>,
     #[serde(default)]
-    pub(crate) publisher: Option<String>,
+    pub publisher: Option<String>,
     #[serde(default)]
-    pub(crate) icon: Option<Vec<String>>,
+    pub icon: Option<Vec<String>>,
     #[serde(default)]
-    pub(crate) resources: Option<Vec<String>>,
+    pub resources: Option<Vec<String>>,
     #[serde(default)]
-    pub(crate) copyright: Option<String>,
+    pub copyright: Option<String>,
     #[serde(default)]
-    pub(crate) category: Option<String>,
+    pub category: Option<String>,
     #[serde(default)]
-    pub(crate) short_description: Option<String>,
+    pub short_description: Option<String>,
     #[serde(default)]
-    pub(crate) long_description: Option<String>,
+    pub long_description: Option<String>,
     #[serde(default)]
-    pub(crate) external_bin: Option<Vec<String>>,
+    pub external_bin: Option<Vec<String>>,
     #[serde(default)]
-    pub(crate) deb: Option<DebianSettings>,
+    pub deb: Option<DebianSettings>,
     #[serde(default)]
-    pub(crate) macos: Option<MacOsSettings>,
+    pub macos: Option<MacOsSettings>,
     #[serde(default)]
-    pub(crate) windows: Option<WindowsSettings>,
+    pub windows: Option<WindowsSettings>,
     #[serde(default)]
-    pub(crate) android: Option<AndroidSettings>,
+    pub android: Option<AndroidSettings>,
     #[serde(default)]
-    pub(crate) version: Option<String>,
+    pub version: Option<String>,
     #[serde(default)]
-    pub(crate) file_version: Option<String>,
+    pub file_version: Option<String>,
     #[serde(default)]
-    pub(crate) original_file_name: Option<String>,
+    pub original_file_name: Option<String>,
     #[serde(default)]
-    pub(crate) trademark: Option<String>,
+    pub trademark: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
-pub(crate) struct DebianSettings {
+pub struct DebianSettings {
     // OS-specific settings:
     /// the list of debian dependencies.
     #[serde(default)]
@@ -98,35 +98,35 @@ pub(crate) struct DebianSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
-pub(crate) struct WixSettings {
+pub struct WixSettings {
     #[serde(default)]
-    pub(crate) language: Vec<(String, Option<PathBuf>)>,
+    pub language: Vec<(String, Option<PathBuf>)>,
     #[serde(default)]
-    pub(crate) template: Option<PathBuf>,
+    pub template: Option<PathBuf>,
     #[serde(default)]
-    pub(crate) fragment_paths: Vec<PathBuf>,
+    pub fragment_paths: Vec<PathBuf>,
     #[serde(default)]
-    pub(crate) component_group_refs: Vec<String>,
+    pub component_group_refs: Vec<String>,
     #[serde(default)]
-    pub(crate) component_refs: Vec<String>,
+    pub component_refs: Vec<String>,
     #[serde(default)]
-    pub(crate) feature_group_refs: Vec<String>,
+    pub feature_group_refs: Vec<String>,
     #[serde(default)]
-    pub(crate) feature_refs: Vec<String>,
+    pub feature_refs: Vec<String>,
     #[serde(default)]
-    pub(crate) merge_refs: Vec<String>,
+    pub merge_refs: Vec<String>,
     #[serde(default)]
-    pub(crate) skip_webview_install: bool,
+    pub skip_webview_install: bool,
     #[serde(default)]
-    pub(crate) license: Option<PathBuf>,
+    pub license: Option<PathBuf>,
     #[serde(default)]
-    pub(crate) enable_elevated_update_task: bool,
+    pub enable_elevated_update_task: bool,
     #[serde(default)]
-    pub(crate) banner_path: Option<PathBuf>,
+    pub banner_path: Option<PathBuf>,
     #[serde(default)]
-    pub(crate) dialog_image_path: Option<PathBuf>,
+    pub dialog_image_path: Option<PathBuf>,
     #[serde(default)]
-    pub(crate) fips_compliant: bool,
+    pub fips_compliant: bool,
     /// MSI installer version in the format `major.minor.patch.build` (build is optional).
     ///
     /// Because a valid version is required for MSI installer, it will be derived from the package version if this field is not set.
@@ -150,36 +150,36 @@ pub(crate) struct WixSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct MacOsSettings {
+pub struct MacOsSettings {
     #[serde(default)]
-    pub(crate) bundle_version: Option<String>,
+    pub bundle_version: Option<String>,
 
     #[serde(default)]
-    pub(crate) frameworks: Option<Vec<String>>,
+    pub frameworks: Option<Vec<String>>,
 
     #[serde(default)]
-    pub(crate) minimum_system_version: Option<String>,
+    pub minimum_system_version: Option<String>,
 
     #[serde(default)]
-    pub(crate) license: Option<String>,
+    pub license: Option<String>,
 
     #[serde(default)]
-    pub(crate) exception_domain: Option<String>,
+    pub exception_domain: Option<String>,
 
     #[serde(default)]
-    pub(crate) signing_identity: Option<String>,
+    pub signing_identity: Option<String>,
 
     #[serde(default)]
-    pub(crate) provider_short_name: Option<String>,
+    pub provider_short_name: Option<String>,
 
     #[serde(default)]
-    pub(crate) entitlements: Option<String>,
+    pub entitlements: Option<String>,
 
     #[serde(default)]
-    pub(crate) info_plist_path: Option<PathBuf>,
+    pub info_plist_path: Option<PathBuf>,
 
     #[serde(default)]
-    pub(crate) bundle_name: Option<String>,
+    pub bundle_name: Option<String>,
 
     /// List of custom files to add to the application bundle.
     /// Maps the path in the Contents directory in the app to the path of the file to include (relative to the current working directory).
@@ -218,27 +218,27 @@ impl Default for MacOsSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
-pub(crate) struct WindowsSettings {
+pub struct WindowsSettings {
     #[serde(default)]
-    pub(crate) digest_algorithm: Option<String>,
+    pub digest_algorithm: Option<String>,
     #[serde(default)]
-    pub(crate) certificate_thumbprint: Option<String>,
+    pub certificate_thumbprint: Option<String>,
     #[serde(default)]
-    pub(crate) timestamp_url: Option<String>,
+    pub timestamp_url: Option<String>,
     #[serde(default)]
-    pub(crate) tsp: bool,
+    pub tsp: bool,
     #[serde(default)]
-    pub(crate) wix: Option<WixSettings>,
+    pub wix: Option<WixSettings>,
     #[serde(default)]
-    pub(crate) icon_path: Option<PathBuf>,
+    pub icon_path: Option<PathBuf>,
     #[serde(default)]
-    pub(crate) webview_install_mode: WebviewInstallMode,
+    pub webview_install_mode: WebviewInstallMode,
     #[serde(default)]
-    pub(crate) webview_fixed_runtime_path: Option<PathBuf>,
+    pub webview_fixed_runtime_path: Option<PathBuf>,
     #[serde(default)]
-    pub(crate) allow_downgrades: bool,
+    pub allow_downgrades: bool,
     #[serde(default)]
-    pub(crate) nsis: Option<NsisSettings>,
+    pub nsis: Option<NsisSettings>,
     /// Specify a custom command to sign the binaries.
     /// This command needs to have a `%1` in it which is just a placeholder for the binary path,
     /// which we will detect and replace before calling the command.
@@ -257,60 +257,60 @@ pub(crate) struct WindowsSettings {
     /// Free-form developer comments embedded in the executable's VERSIONINFO,
     /// surfaced in Windows Explorer → Properties → Details → Comments.
     #[serde(default)]
-    pub(crate) comments: Option<String>,
+    pub comments: Option<String>,
 
     /// Internal name embedded in the executable's VERSIONINFO. Most apps leave
     /// this equal to the product name; override only if the binary is known
     /// internally by a different identifier (e.g. an original codename).
     #[serde(default)]
-    pub(crate) internal_name: Option<String>,
+    pub internal_name: Option<String>,
 
     /// VERSIONINFO LANGID for the resource block. Hex form like `0x0409`
     /// (en-US) or `0x0407` (de-DE). Defaults to `0x0000` (neutral). See
     /// <https://learn.microsoft.com/en-us/windows/win32/menurc/versioninfo-resource#langID>
     /// for the full table.
     #[serde(default)]
-    pub(crate) language: Option<u16>,
+    pub language: Option<u16>,
 
     /// Pass the host Windows SDK's `um/` and `shared/` headers to `rc.exe` via
     /// `/I` flags. Only relevant when cross-compiling to MSVC from a
     /// non-Windows host where the SDK headers aren't on the default include
     /// path. Has no effect for the GNU (`windres`) toolchain.
     #[serde(default)]
-    pub(crate) add_toolkit_include: Option<bool>,
+    pub add_toolkit_include: Option<bool>,
 
     /// Raw `.rc` snippet appended verbatim to the generated resource file.
     /// Use this to add custom resources not covered by other settings —
     /// application manifests, custom string tables, accelerators, etc.
     /// Contents are not escaped.
     #[serde(default)]
-    pub(crate) extra_rc: Option<String>,
+    pub extra_rc: Option<String>,
 }
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct NsisSettings {
+pub struct NsisSettings {
     #[serde(default)]
-    pub(crate) template: Option<PathBuf>,
+    pub template: Option<PathBuf>,
     #[serde(default)]
-    pub(crate) license: Option<PathBuf>,
+    pub license: Option<PathBuf>,
     #[serde(default)]
-    pub(crate) header_image: Option<PathBuf>,
+    pub header_image: Option<PathBuf>,
     #[serde(default)]
-    pub(crate) sidebar_image: Option<PathBuf>,
+    pub sidebar_image: Option<PathBuf>,
     #[serde(default)]
-    pub(crate) installer_icon: Option<PathBuf>,
+    pub installer_icon: Option<PathBuf>,
     #[serde(default)]
-    pub(crate) install_mode: NSISInstallerMode,
+    pub install_mode: NSISInstallerMode,
     #[serde(default)]
-    pub(crate) languages: Option<Vec<String>>,
+    pub languages: Option<Vec<String>>,
     #[serde(default)]
-    pub(crate) custom_language_files: Option<HashMap<String, PathBuf>>,
+    pub custom_language_files: Option<HashMap<String, PathBuf>>,
     #[serde(default)]
-    pub(crate) display_language_selector: bool,
+    pub display_language_selector: bool,
     #[serde(default)]
-    pub(crate) start_menu_folder: Option<String>,
+    pub start_menu_folder: Option<String>,
     #[serde(default)]
-    pub(crate) installer_hooks: Option<PathBuf>,
+    pub installer_hooks: Option<PathBuf>,
     /// Try to ensure that the WebView2 version is equal to or newer than this version,
     /// if the user's WebView2 is older than this version,
     /// the installer will try to trigger a WebView2 update.
@@ -319,7 +319,7 @@ pub(crate) struct NsisSettings {
 }
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) enum NSISInstallerMode {
+pub enum NSISInstallerMode {
     #[default]
     CurrentUser,
     PerMachine,
@@ -327,7 +327,7 @@ pub(crate) enum NSISInstallerMode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) enum WebviewInstallMode {
+pub enum WebviewInstallMode {
     Skip,
     DownloadBootstrapper { silent: bool },
     EmbedBootstrapper { silent: bool },
@@ -343,11 +343,11 @@ impl Default for WebviewInstallMode {
 
 // Because all four fields must appear at the same time, there is no need for an Option
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct AndroidSettings {
-    pub(crate) jks_file: PathBuf,
-    pub(crate) jks_password: String,
-    pub(crate) key_alias: String,
-    pub(crate) key_password: String,
+pub struct AndroidSettings {
+    pub jks_file: PathBuf,
+    pub jks_password: String,
+    pub key_alias: String,
+    pub key_password: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -361,7 +361,7 @@ pub struct CustomSignCommandSettings {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, Serialize)]
-pub(crate) enum PackageType {
+pub enum PackageType {
     /// The macOS application bundle (.app).
     #[clap(name = "macos")]
     MacOsBundle,

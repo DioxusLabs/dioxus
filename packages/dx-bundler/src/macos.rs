@@ -1,5 +1,4 @@
-use crate::bundler::{AppCategory, Bundle, BundleContext, copy_dir_recursive};
-use crate::{MacOsSettings, PackageType};
+use crate::{AppCategory, Bundle, BundleContext, MacOsSettings, PackageType, copy_dir_recursive};
 use anyhow::{Context, Result, bail};
 use image::{DynamicImage, ImageReader};
 use std::fs::{self, File};

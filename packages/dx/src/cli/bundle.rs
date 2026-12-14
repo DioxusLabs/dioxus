@@ -1,5 +1,6 @@
 use crate::{
-    AppBuilder, BuildArgs, BuildId, BuildMode, BuildRequest, BundleFormat, PackageType, Platform,
+    AppBuilder, BuildArgs, BuildId, BuildMode, BuildRequest, BundleFormat, CliSettings,
+    PackageType, Platform, Workspace,
 };
 use anyhow::Context;
 use path_absolutize::Absolutize;
@@ -142,7 +143,7 @@ impl Bundle {
     async fn bundle_with_package_types(
         build: &BuildRequest,
         package_types: &Option<Vec<PackageType>>,
-    ) -> Result<Vec<crate::bundler::Bundle>, Error> {
+    ) -> Result<Vec<dx_bundler::Bundle>, Error> {
         use anyhow::bail;
 
         if matches!(
@@ -178,7 +179,38 @@ impl Bundle {
             }
         }
 
-        let ctx = crate::bundler::BundleContext::new(build, package_types).await?;
+        let package_types = package_types.clone().unwrap_or_default();
+        let package = build.package();
+        let android_gradle_bundle: Option<dx_bundler::AndroidGradleBundle<'_>> =
+            if package_types.contains(&PackageType::Aab) {
+                Some(Box::new(|| Box::pin(build.android_gradle_bundle())))
+            } else {
+                None
+            };
+        let request = dx_bundler::BundleRequest {
+            product_name: build.bundled_app_name(),
+            identifier: build.bundle_identifier(),
+            version: package.version.to_string(),
+            description: package.description.clone(),
+            authors: package.authors.clone(),
+            homepage: package.homepage.clone(),
+            license: package.license.clone(),
+            executable_name: build.executable_name().to_owned(),
+            main_exe: build.main_exe(),
+            bundle_dir: build.bundle_dir(build.bundle),
+            asset_dir: build.bundle_asset_dir(),
+            crate_dir: build.crate_dir(),
+            target_triple: build.triple.to_string(),
+            ios_app_dir: (build.bundle == BundleFormat::Ios).then(|| build.root_dir()),
+            android_apk_path: (build.bundle == BundleFormat::Android)
+                .then(|| build.android_apk_path()),
+            android_gradle_bundle,
+            config: build.config.bundle.clone(),
+            tools_dir: Workspace::tools_dir(),
+            prefer_no_downloads: CliSettings::prefer_no_downloads(),
+            http_client: Some(crate::http_client::client().clone()),
+        };
+        let ctx = dx_bundler::BundleContext::new(request, package_types).await?;
 
         tracing::debug!("Bundling project for {:?}", ctx.package_types());
 

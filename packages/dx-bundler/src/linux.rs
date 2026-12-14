@@ -1,7 +1,4 @@
-use crate::{
-    PackageType,
-    bundler::{AppCategory, BundleContext},
-};
+use crate::{AppCategory, BundleContext, PackageType};
 use anyhow::{Context, Result, bail};
 use handlebars::Handlebars;
 use image::{GenericImageView, ImageFormat};
@@ -12,7 +9,7 @@ use std::{
 };
 use tokio::process::Command;
 
-const DEFAULT_LINUX_ICON_PNG: &[u8] = include_bytes!("../../assets/default_icon.png");
+const DEFAULT_LINUX_ICON_PNG: &[u8] = include_bytes!("../assets/default_icon.png");
 
 impl BundleContext<'_> {
     /// Build a self-contained Linux AppImage using `linuxdeploy`.
@@ -448,8 +445,8 @@ impl BundleContext<'_> {
     /// Supported package types:
     /// - [`PackageType::Apk`]: validate that the APK produced by the normal Android
     ///   assemble flow exists and return its path.
-    /// - [`PackageType::Aab`]: invoke the dedicated Gradle bundle path through
-    ///   `BuildRequest::android_gradle_bundle` and return the generated `.aab`.
+    /// - [`PackageType::Aab`]: invoke the supplied Gradle callback and return
+    ///   the generated `.aab`.
     ///
     /// This method intentionally does not restage files or rewrite Android metadata.
     /// It is the bridge from the Android build pipeline to the CLI's common bundle
@@ -457,20 +454,26 @@ impl BundleContext<'_> {
     pub(crate) async fn bundle_android(&self, package_type: PackageType) -> Result<Vec<PathBuf>> {
         match package_type {
             PackageType::Apk => {
-                let apk = self.build.android_apk_path();
+                let apk = self
+                    .request
+                    .android_apk_path
+                    .as_ref()
+                    .context("An APK path is required to bundle an APK")?;
                 if !apk.exists() {
                     bail!(
                         "APK output not found at {}. Ensure gradle assemble completed successfully.",
                         apk.display()
                     );
                 }
-                Ok(vec![apk])
+                Ok(vec![apk.clone()])
             }
 
             PackageType::Aab => {
-                let aab = self
-                    .build
-                    .android_gradle_bundle()
+                let bundle =
+                    self.request.android_gradle_bundle.as_ref().context(
+                        "An Android Gradle bundle callback is required to bundle an AAB",
+                    )?;
+                let aab = bundle()
                     .await
                     .context("Failed to run gradle bundleRelease")?;
                 Ok(vec![aab])

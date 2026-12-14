@@ -4,9 +4,10 @@
 //! This keeps tool downloads out of the bundle format modules.
 
 use super::Arch;
-use crate::{CliSettings, PackageType, WebviewInstallMode, WindowsSettings};
+use crate::{PackageType, WebviewInstallMode, WindowsSettings};
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -32,6 +33,7 @@ const WEBVIEW2_X86_INSTALLER_URL: &str = "https://go.microsoft.com/fwlink/?linki
 const WEBVIEW2_ARM64_INSTALLER_URL: &str = "https://go.microsoft.com/fwlink/?linkid=2099617";
 
 /// Pre-resolved tool paths. All downloads happen before bundling starts.
+#[derive(Debug)]
 pub(crate) struct ResolvedTools {
     /// Path to the NSIS directory (contains makensis). Set if NSIS bundling is requested.
     pub nsis_dir: Option<PathBuf>,
@@ -43,6 +45,11 @@ pub(crate) struct ResolvedTools {
     pub webview2_installer: Option<PathBuf>,
 }
 
+struct ToolDownloads<'a> {
+    prefer_no_downloads: bool,
+    http_client: Option<&'a reqwest::Client>,
+}
+
 /// Resolve and download all tools needed for the given package types.
 ///
 /// This must be called before `bundle_project()` so that no HTTP calls happen
@@ -52,7 +59,13 @@ pub(crate) async fn resolve_tools(
     package_types: &[PackageType],
     windows_settings: &WindowsSettings,
     arch: Arch,
+    prefer_no_downloads: bool,
+    http_client: Option<&reqwest::Client>,
 ) -> Result<ResolvedTools> {
+    let downloads = ToolDownloads {
+        prefer_no_downloads,
+        http_client,
+    };
     let mut resolved = ResolvedTools {
         nsis_dir: None,
         wix_dir: None,
@@ -63,16 +76,17 @@ pub(crate) async fn resolve_tools(
     for pt in package_types {
         match pt {
             PackageType::Nsis => {
-                resolved.nsis_dir = Some(ensure_nsis(tools_dir).await?);
+                resolved.nsis_dir = Some(ensure_nsis(tools_dir, &downloads).await?);
                 resolved.webview2_installer =
-                    resolve_webview2(tools_dir, windows_settings, arch).await?;
+                    resolve_webview2(tools_dir, windows_settings, arch, &downloads).await?;
             }
             PackageType::WindowsMsi => {
-                resolved.wix_dir = Some(ensure_wix(tools_dir).await?);
+                resolved.wix_dir = Some(ensure_wix(tools_dir, &downloads).await?);
             }
             PackageType::AppImage => {
                 let linuxdeploy_arch = arch.linuxdeploy_arch();
-                resolved.linuxdeploy = Some(ensure_linuxdeploy(tools_dir, linuxdeploy_arch).await?);
+                resolved.linuxdeploy =
+                    Some(ensure_linuxdeploy(tools_dir, linuxdeploy_arch, &downloads).await?);
             }
             _ => {}
         }
@@ -87,25 +101,26 @@ async fn resolve_webview2(
     tools_dir: &Path,
     settings: &WindowsSettings,
     arch: Arch,
+    downloads: &ToolDownloads<'_>,
 ) -> Result<Option<PathBuf>> {
     let mode = &settings.webview_install_mode;
 
     match mode {
         WebviewInstallMode::Skip | WebviewInstallMode::FixedRuntime { .. } => Ok(None),
         WebviewInstallMode::DownloadBootstrapper { .. }
-        | WebviewInstallMode::EmbedBootstrapper { .. } => {
-            Ok(Some(download_webview2_bootstrapper(tools_dir).await?))
-        }
+        | WebviewInstallMode::EmbedBootstrapper { .. } => Ok(Some(
+            download_webview2_bootstrapper(tools_dir, downloads).await?,
+        )),
         WebviewInstallMode::OfflineInstaller { .. } => {
             let arch_str = arch.windows_arch();
             Ok(Some(
-                download_webview2_offline_installer(tools_dir, arch_str).await?,
+                download_webview2_offline_installer(tools_dir, arch_str, downloads).await?,
             ))
         }
     }
 }
 
-async fn ensure_nsis(tools_dir: &Path) -> Result<PathBuf> {
+async fn ensure_nsis(tools_dir: &Path, downloads: &ToolDownloads<'_>) -> Result<PathBuf> {
     let nsis_dir = tools_dir.join("nsis-3.11");
     let makensis = if cfg!(target_os = "windows") {
         nsis_dir.join("makensis.exe")
@@ -117,13 +132,13 @@ async fn ensure_nsis(tools_dir: &Path) -> Result<PathBuf> {
         return Ok(nsis_dir);
     }
 
-    if CliSettings::prefer_no_downloads() {
+    if downloads.prefer_no_downloads {
         bail!("NSIS not found and automatic downloads are disabled. Install NSIS manually.");
     }
 
     tracing::info!("Downloading NSIS...");
 
-    let data = download_and_verify(NSIS_URL, NSIS_SHA1, HashAlgo::Sha1).await?;
+    let data = download_and_verify(NSIS_URL, NSIS_SHA1, HashAlgo::Sha1, downloads).await?;
     extract_zip(&data, tools_dir)?;
 
     if !makensis.exists() {
@@ -139,7 +154,7 @@ async fn ensure_nsis(tools_dir: &Path) -> Result<PathBuf> {
     Ok(nsis_dir)
 }
 
-async fn ensure_wix(tools_dir: &Path) -> Result<PathBuf> {
+async fn ensure_wix(tools_dir: &Path, downloads: &ToolDownloads<'_>) -> Result<PathBuf> {
     let wix_dir = tools_dir.join("wix314");
     let candle = wix_dir.join("candle.exe");
 
@@ -147,12 +162,12 @@ async fn ensure_wix(tools_dir: &Path) -> Result<PathBuf> {
         return Ok(wix_dir);
     }
 
-    if CliSettings::prefer_no_downloads() {
+    if downloads.prefer_no_downloads {
         bail!("WiX not found and automatic downloads are disabled. Install WiX manually.");
     }
 
     tracing::info!("Downloading WiX toolset...");
-    let data = download_and_verify(WIX_URL, WIX_SHA256, HashAlgo::Sha256).await?;
+    let data = download_and_verify(WIX_URL, WIX_SHA256, HashAlgo::Sha256, downloads).await?;
 
     std::fs::create_dir_all(&wix_dir)?;
     extract_zip(&data, &wix_dir)?;
@@ -167,7 +182,11 @@ async fn ensure_wix(tools_dir: &Path) -> Result<PathBuf> {
     Ok(wix_dir)
 }
 
-async fn ensure_linuxdeploy(tools_dir: &Path, arch: &str) -> Result<PathBuf> {
+async fn ensure_linuxdeploy(
+    tools_dir: &Path,
+    arch: &str,
+    downloads: &ToolDownloads<'_>,
+) -> Result<PathBuf> {
     let linuxdeploy_name = format!("linuxdeploy-{arch}.AppImage");
     let linuxdeploy_path = tools_dir.join(&linuxdeploy_name);
 
@@ -175,7 +194,7 @@ async fn ensure_linuxdeploy(tools_dir: &Path, arch: &str) -> Result<PathBuf> {
         return Ok(linuxdeploy_path);
     }
 
-    if CliSettings::prefer_no_downloads() {
+    if downloads.prefer_no_downloads {
         bail!(
             "linuxdeploy not found and automatic downloads are disabled. Install linuxdeploy manually."
         );
@@ -184,7 +203,7 @@ async fn ensure_linuxdeploy(tools_dir: &Path, arch: &str) -> Result<PathBuf> {
     let url = format!("{LINUXDEPLOY_URL_BASE}/{linuxdeploy_name}");
     tracing::info!("Downloading linuxdeploy from {url}...");
 
-    let data = download_bytes(&url).await?;
+    let data = download_bytes(&url, downloads).await?;
     std::fs::create_dir_all(tools_dir)?;
     std::fs::write(&linuxdeploy_path, &data)?;
 
@@ -194,19 +213,26 @@ async fn ensure_linuxdeploy(tools_dir: &Path, arch: &str) -> Result<PathBuf> {
     Ok(linuxdeploy_path)
 }
 
-async fn download_webview2_bootstrapper(tools_dir: &Path) -> Result<PathBuf> {
+async fn download_webview2_bootstrapper(
+    tools_dir: &Path,
+    downloads: &ToolDownloads<'_>,
+) -> Result<PathBuf> {
     let path = tools_dir.join("MicrosoftEdgeWebview2Setup.exe");
     if path.exists() {
         return Ok(path);
     }
     tracing::info!("Downloading WebView2 bootstrapper...");
-    let data = download_bytes(WEBVIEW2_BOOTSTRAPPER_URL).await?;
+    let data = download_bytes(WEBVIEW2_BOOTSTRAPPER_URL, downloads).await?;
     std::fs::create_dir_all(tools_dir)?;
     std::fs::write(&path, &data).context("Failed to write WebView2 bootstrapper")?;
     Ok(path)
 }
 
-async fn download_webview2_offline_installer(tools_dir: &Path, arch: &str) -> Result<PathBuf> {
+async fn download_webview2_offline_installer(
+    tools_dir: &Path,
+    arch: &str,
+    downloads: &ToolDownloads<'_>,
+) -> Result<PathBuf> {
     let name = format!("MicrosoftEdgeWebView2RuntimeInstaller_{arch}.exe");
     let path = tools_dir.join(&name);
     if path.exists() {
@@ -219,7 +245,7 @@ async fn download_webview2_offline_installer(tools_dir: &Path, arch: &str) -> Re
         _ => bail!("Unsupported architecture for WebView2 offline installer: {arch}"),
     };
     tracing::info!("Downloading WebView2 offline installer for {arch}...");
-    let data = download_bytes(url).await?;
+    let data = download_bytes(url, downloads).await?;
     std::fs::create_dir_all(tools_dir)?;
     std::fs::write(&path, &data).context("Failed to write WebView2 offline installer")?;
     Ok(path)
@@ -230,8 +256,13 @@ enum HashAlgo {
     Sha256,
 }
 
-async fn download_and_verify(url: &str, expected_hash: &str, algo: HashAlgo) -> Result<Vec<u8>> {
-    let data = download_bytes(url).await?;
+async fn download_and_verify(
+    url: &str,
+    expected_hash: &str,
+    algo: HashAlgo,
+    downloads: &ToolDownloads<'_>,
+) -> Result<Vec<u8>> {
+    let data = download_bytes(url, downloads).await?;
 
     let computed = match algo {
         HashAlgo::Sha1 => {
@@ -256,8 +287,15 @@ async fn download_and_verify(url: &str, expected_hash: &str, algo: HashAlgo) -> 
 }
 
 /// Download bytes from a URL using the async reqwest client.
-pub(crate) async fn download_bytes(url: &str) -> Result<Vec<u8>> {
-    let response = crate::http_client::client()
+async fn download_bytes(url: &str, downloads: &ToolDownloads<'_>) -> Result<Vec<u8>> {
+    let default_client;
+    let client = if let Some(client) = downloads.http_client {
+        client
+    } else {
+        default_client = default_http_client()?;
+        &default_client
+    };
+    let response = client
         .get(url)
         .send()
         .await
@@ -272,6 +310,21 @@ pub(crate) async fn download_bytes(url: &str) -> Result<Vec<u8>> {
         .await
         .map(|b| b.to_vec())
         .with_context(|| format!("Failed to read response body from {url}"))
+}
+
+fn default_http_client() -> Result<reqwest::Client> {
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(config)
+        .build()
+        .context("Failed to build the bundler HTTP client")
 }
 
 /// Extract a zip archive to a directory.
@@ -291,73 +344,67 @@ fn extract_zip(data: &[u8], dest: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    const CHILD_PROCESS_ENV: &str = "DIOXUS_TEST_RUNTIME_NO_DOWNLOADS";
+    #[tokio::test]
+    async fn runtime_no_downloads_applies_to_bundler_tools() {
+        let missing = tempfile::tempdir().unwrap();
+        let windows_settings = WindowsSettings {
+            webview_install_mode: WebviewInstallMode::Skip,
+            ..Default::default()
+        };
+        let package_types = [
+            PackageType::Nsis,
+            PackageType::WindowsMsi,
+            PackageType::AppImage,
+        ];
 
-    #[test]
-    fn runtime_no_downloads_applies_to_bundler_tools() {
-        if std::env::var_os(CHILD_PROCESS_ENV).is_none() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .arg("runtime_no_downloads_applies_to_bundler_tools")
-                .arg("--nocapture")
-                .env("NO_DOWNLOADS", "1")
-                .env(CHILD_PROCESS_ENV, "1")
-                .status()
-                .unwrap();
-            assert!(status.success());
-            return;
+        for package_type in package_types {
+            let error = resolve_tools(
+                missing.path(),
+                &[package_type],
+                &windows_settings,
+                Arch::X86_64,
+                true,
+                None,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("automatic downloads are disabled")
+            );
         }
 
-        assert!(CliSettings::prefer_no_downloads());
+        let cached = tempfile::tempdir().unwrap();
+        let nsis_dir = cached.path().join("nsis-3.11");
+        let makensis = if cfg!(target_os = "windows") {
+            nsis_dir.join("makensis.exe")
+        } else {
+            nsis_dir.join("makensis")
+        };
+        std::fs::create_dir_all(&nsis_dir).unwrap();
+        std::fs::write(&makensis, []).unwrap();
 
-        tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let missing = tempfile::tempdir().unwrap();
+        let wix_dir = cached.path().join("wix314");
+        std::fs::create_dir_all(&wix_dir).unwrap();
+        std::fs::write(wix_dir.join("candle.exe"), []).unwrap();
 
-            let nsis_error = ensure_nsis(missing.path()).await.unwrap_err();
-            assert!(
-                nsis_error
-                    .to_string()
-                    .contains("automatic downloads are disabled")
-            );
+        let linuxdeploy = cached.path().join("linuxdeploy-x86_64.AppImage");
+        std::fs::write(&linuxdeploy, []).unwrap();
 
-            let wix_error = ensure_wix(missing.path()).await.unwrap_err();
-            assert!(
-                wix_error
-                    .to_string()
-                    .contains("automatic downloads are disabled")
-            );
-
-            let linuxdeploy_error = ensure_linuxdeploy(missing.path(), "x86_64")
-                .await
-                .unwrap_err();
-            assert!(
-                linuxdeploy_error
-                    .to_string()
-                    .contains("automatic downloads are disabled")
-            );
-
-            let cached = tempfile::tempdir().unwrap();
-            let nsis_dir = cached.path().join("nsis-3.11");
-            let makensis = if cfg!(target_os = "windows") {
-                nsis_dir.join("makensis.exe")
-            } else {
-                nsis_dir.join("makensis")
-            };
-            std::fs::create_dir_all(&nsis_dir).unwrap();
-            std::fs::write(&makensis, []).unwrap();
-
-            let wix_dir = cached.path().join("wix314");
-            std::fs::create_dir_all(&wix_dir).unwrap();
-            std::fs::write(wix_dir.join("candle.exe"), []).unwrap();
-
-            let linuxdeploy = cached.path().join("linuxdeploy-x86_64.AppImage");
-            std::fs::write(&linuxdeploy, []).unwrap();
-
-            assert_eq!(ensure_nsis(cached.path()).await.unwrap(), nsis_dir);
-            assert_eq!(ensure_wix(cached.path()).await.unwrap(), wix_dir);
-            assert_eq!(
-                ensure_linuxdeploy(cached.path(), "x86_64").await.unwrap(),
-                linuxdeploy
-            );
-        });
+        let resolved = resolve_tools(
+            cached.path(),
+            &package_types,
+            &windows_settings,
+            Arch::X86_64,
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(resolved.nsis_dir, Some(nsis_dir));
+        assert_eq!(resolved.wix_dir, Some(wix_dir));
+        assert_eq!(resolved.linuxdeploy, Some(linuxdeploy));
+        assert!(resolved.webview2_installer.is_none());
     }
 }

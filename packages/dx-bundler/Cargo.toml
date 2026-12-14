@@ -1,0 +1,43 @@
+[package]
+name = "dx-bundler"
+edition = "2024"
+version.workspace = true
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/DioxusLabs/dioxus/"
+homepage = "https://dioxuslabs.com"
+description = "Native application packaging for Dioxus"
+rust-version = "1.96.1"
+
+[dependencies]
+anyhow = { workspace = true }
+ar = "0.9.0"
+clap = { workspace = true, features = ["derive"] }
+flate2 = "1.1.2"
+handlebars = "6.3.2"
+icns = { workspace = true }
+image = { workspace = true, features = ["default"] }
+md5 = { workspace = true }
+plist = "1.10.0"
+png = "0.17.16"
+reqwest = { workspace = true, features = ["rustls-no-provider"] }
+rpm = { workspace = true }
+rustls = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+tar = "0.4.45"
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "process", "time"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["serde", "v5"] }
+walkdir = { workspace = true }
+webpki-roots = { workspace = true }
+zip = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true
