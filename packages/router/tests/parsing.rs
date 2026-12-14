@@ -19,6 +19,96 @@ fn Dynamic(id: usize) -> Element {
     unimplemented!()
 }
 
+#[test]
+#[deny(unreachable_code)]
+fn infallible_path_segments_parse() {
+    #[derive(Routable, Clone, PartialEq, Debug)]
+    enum Route {
+        #[route("/page/:slug")]
+        Page { slug: String },
+        #[route("/files/:..segments")]
+        Files { segments: Vec<String> },
+        #[route("/id/:id")]
+        Dynamic { id: usize },
+    }
+
+    #[component]
+    fn Page(slug: String) -> Element {
+        unimplemented!()
+    }
+
+    #[component]
+    fn Files(segments: Vec<String>) -> Element {
+        unimplemented!()
+    }
+
+    assert_eq!(
+        "/page/example".parse::<Route>().unwrap(),
+        Route::Page {
+            slug: "example".into(),
+        },
+    );
+    assert_eq!(
+        "/files/docs/index".parse::<Route>().unwrap(),
+        Route::Files {
+            segments: vec!["docs".into(), "index".into()],
+        },
+    );
+    let error = "/id/invalid".parse::<Route>().unwrap_err();
+    assert!(error.to_string().contains("Dynamic segment"));
+}
+
+#[test]
+#[deny(unreachable_code)]
+fn child_route_preserves_inherent_parser_and_error_coercion() {
+    use dioxus_router::routable::SiteMapSegment;
+    use std::{error::Error, num::ParseIntError};
+
+    #[derive(Clone, PartialEq, Debug)]
+    struct Child(usize);
+
+    impl Child {
+        fn from_str(path: &str) -> Result<Self, Box<ParseIntError>> {
+            path.trim_matches('/').parse().map(Self).map_err(Box::new)
+        }
+    }
+
+    impl FromStr for Child {
+        type Err = Box<dyn Error>;
+
+        fn from_str(_: &str) -> Result<Self, Self::Err> {
+            Ok(Self(0))
+        }
+    }
+
+    impl Display for Child {
+        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            write!(f, "/{}", self.0)
+        }
+    }
+
+    impl Routable for Child {
+        const SITE_MAP: &'static [SiteMapSegment] = &[];
+
+        fn render(&self, _: usize) -> Element {
+            VNode::empty()
+        }
+    }
+
+    #[derive(Routable, Clone, PartialEq, Debug)]
+    enum Route {
+        #[child("/child")]
+        Nested { child: Child },
+    }
+
+    assert_eq!(
+        "/child/42".parse::<Route>().unwrap(),
+        Route::Nested { child: Child(42) },
+    );
+    let error = "/child/invalid".parse::<Route>().unwrap_err();
+    assert!(error.to_string().contains("invalid digit"));
+}
+
 // Make sure trailing '/'s work correctly
 #[test]
 fn trailing_slashes_parse() {
