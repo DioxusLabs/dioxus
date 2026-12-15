@@ -4110,6 +4110,7 @@ dependencies = [
  "dioxus-signals",
  "dioxus-vdom",
  "futures",
+ "futures-timer",
  "gloo-timers",
  "tokio",
 ]
