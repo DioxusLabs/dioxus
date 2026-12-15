@@ -92,7 +92,7 @@ pub enum EventData {
     Animation(SerializedAnimationData),
     Transition(SerializedTransitionData),
     Toggle(SerializedToggleData),
-    Image(SerializedImageData),
+    Load(SerializedLoadData),
     Mounted,
 }
 
@@ -155,9 +155,7 @@ impl EventData {
             EventData::Toggle(data) => {
                 Rc::new(PlatformEventData::new(Box::new(data))) as Rc<dyn Any>
             }
-            EventData::Image(data) => {
-                Rc::new(PlatformEventData::new(Box::new(data))) as Rc<dyn Any>
-            }
+            EventData::Load(data) => Rc::new(PlatformEventData::new(Box::new(data))) as Rc<dyn Any>,
             EventData::Mounted => {
                 Rc::new(PlatformEventData::new(Box::new(MountedData::new(())))) as Rc<dyn Any>
             }
@@ -192,6 +190,28 @@ fn beforeinput_event_deserializes_from_interpreter_payload() {
             assert_eq!(data.value, "hello");
         }
         other => panic!("expected EventData::BeforeInput, got {other:?}"),
+    }
+}
+
+#[test]
+fn load_and_error_events_round_trip_with_empty_data() {
+    for name in ["load", "error"] {
+        let raw = serde_json::json!({
+            "element": 0,
+            "name": name,
+            "bubbles": false,
+            "data": {},
+        });
+
+        let event: HtmlEvent = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&event).unwrap(), raw);
+        assert!(matches!(&event.data, EventData::Load(_)));
+
+        let data = event.data.into_any();
+        let event_data = data.downcast_ref::<PlatformEventData>().unwrap();
+        let load_data = SerializedHtmlEventConverter.convert_load_data(event_data);
+        assert!(load_data.downcast::<SerializedLoadData>().is_some());
+        assert_eq!(serde_json::to_value(load_data).unwrap(), raw["data"]);
     }
 }
 
@@ -303,9 +323,9 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
             .into()
     }
 
-    fn convert_image_data(&self, event: &PlatformEventData) -> ImageData {
+    fn convert_load_data(&self, event: &PlatformEventData) -> LoadData {
         event
-            .downcast::<SerializedImageData>()
+            .downcast::<SerializedLoadData>()
             .cloned()
             .unwrap()
             .into()

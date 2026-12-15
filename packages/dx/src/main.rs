@@ -6,9 +6,7 @@
 #![allow(clippy::collapsible_if)]
 
 mod build;
-mod bundler;
 mod cargo_toml;
-mod check;
 mod cli;
 mod config;
 mod devcfg;
@@ -18,7 +16,6 @@ mod esbuild;
 mod fastfs;
 mod http_client;
 mod logging;
-mod opt;
 mod platform;
 mod rustcwrapper;
 mod serve;
