@@ -83,6 +83,7 @@ walkdir = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync", "macros"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+percent-encoding = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync", "rt-multi-thread", "macros", "net"] }
 
 [dev-dependencies]

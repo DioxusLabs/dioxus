@@ -166,10 +166,47 @@ impl DioxusRouterExt for Router<FullstackState> {
         cfg: ServeConfig,
         app: impl ComponentFunction<(), M> + Send + Sync,
     ) -> Router<()> {
-        self.register_server_functions()
-            .serve_static_assets()
-            .fallback(get(FullstackState::render_handler))
-            .with_state(FullstackState::new(cfg, app))
+        #[cfg(debug_assertions)]
+        {
+            let state = FullstackState::new(cfg, app);
+            let router = self.register_server_functions();
+            let Some(public_path) = public_path() else {
+                return router
+                    .fallback(get(FullstackState::render_handler))
+                    .with_state(state);
+            };
+
+            let render_fallback = get(FullstackState::render_handler).with_state(state.clone());
+            let serve_dir = tower_http::services::ServeDir::new(public_path)
+                .append_index_html_on_directories(false)
+                .precompressed_br()
+                .call_fallback_on_method_not_allowed(true)
+                .fallback(render_fallback.clone());
+
+            router
+                .fallback_service(tower::service_fn(move |request: Request<Body>| {
+                    let render_fallback = render_fallback.clone();
+                    let serve_dir = serve_dir.clone();
+                    async move {
+                        if is_root_index_html(request.uri().path()) {
+                            render_fallback.oneshot(request).await
+                        } else {
+                            Ok::<_, std::convert::Infallible>(
+                                serve_dir.oneshot(request).await.into_response(),
+                            )
+                        }
+                    }
+                }))
+                .with_state(state)
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            self.register_server_functions()
+                .serve_static_assets()
+                .fallback(get(FullstackState::render_handler))
+                .with_state(FullstackState::new(cfg, app))
+        }
     }
 }
 
@@ -403,7 +440,7 @@ fn serve_dir_cached<S>(mut router: Router<S>, public_path: &Path, directory: &Pa
 where
     S: Send + Sync + Clone + 'static,
 {
-    use tower_http::services::{ServeDir, ServeFile};
+    use tower_http::services::ServeFile;
 
     let dir = std::fs::read_dir(directory)
         .unwrap_or_else(|e| panic!("Couldn't read public directory at {:?}: {}", directory, e));
@@ -426,19 +463,7 @@ where
         );
 
         if path.is_dir() {
-            // In debug builds, serve directories dynamically so new files (like
-            // wasm patch modules) are immediately visible without rebuilding
-            // the router. In release, keep the previous cached traversal
-            // behaviour.
-            #[cfg(debug_assertions)]
-            {
-                router = router.nest_service(&route, ServeDir::new(&path));
-            }
-
-            #[cfg(not(debug_assertions))]
-            {
-                router = serve_dir_cached(router, public_path, &path);
-            }
+            router = serve_dir_cached(router, public_path, &path);
         } else {
             let serve_file = ServeFile::new(&path).precompressed_br();
             // All cached assets are served at the root of the asset directory. If we know an asset
@@ -471,6 +496,23 @@ where
         );
         response
     })
+}
+
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+fn is_root_index_html(path: &str) -> bool {
+    let Ok(decoded) =
+        percent_encoding::percent_decode_str(path.trim_start_matches('/')).decode_utf8()
+    else {
+        return false;
+    };
+    let mut components = Path::new(&*decoded)
+        .components()
+        .filter(|c| !matches!(c, std::path::Component::CurDir));
+    matches!(
+        components.next(),
+        Some(std::path::Component::Normal(name))
+            if name.to_str().is_some_and(|s| s.eq_ignore_ascii_case("index.html"))
+    ) && components.next().is_none()
 }
 
 fn file_name_looks_immutable(file_name: &str) -> bool {
