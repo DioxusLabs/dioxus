@@ -7,6 +7,10 @@
 //! - [`use_debounce`]
 //! - [`use_interval`]
 //! - and [`sleep`]
+//!
+//! Native timers use `futures-timer` by default and do not require a Tokio runtime.
+//! The `tokio` feature switches native timers to `tokio::time`, which requires an
+//! entered Tokio runtime with time enabled. Wasm always uses browser timers.
 #![warn(missing_docs)]
 
 use std::time::Duration;
@@ -44,8 +48,11 @@ pub use timeout::{TimeoutHandle, UseTimeout, use_timeout};
 /// }
 /// ```
 pub async fn sleep(duration: Duration) {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(not(target_family = "wasm"), feature = "tokio"))]
     tokio::time::sleep(duration).await;
+
+    #[cfg(all(not(target_family = "wasm"), not(feature = "tokio")))]
+    futures_timer::Delay::new(duration).await;
 
     #[cfg(target_family = "wasm")]
     gloo_timers::future::sleep(duration).await;
