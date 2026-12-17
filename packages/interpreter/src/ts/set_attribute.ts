@@ -74,10 +74,16 @@ export function setAttributeInner(
       }
       // Override all styles
       node.setAttribute(field, value);
-      // Restore the old styles
+      // Properties the new value declares, including longhands of a shorthand that uses var().
+      // Those longhands have an empty value until the var is substituted, so check whether
+      // they are still declared rather than whether they have a value.
+      const declaredStyles = new Set<string>();
+      for (let i = 0; i < node.style.length; i++) {
+        declaredStyles.add(node.style[i]);
+      }
+      // Restore the old styles that the new value does not declare
       for (const prop in existingStyles) {
-        // If it wasn't overridden, restore it
-        if (!node.style.getPropertyValue(prop)) {
+        if (!declaredStyles.has(prop)) {
           node.style.setProperty(prop, existingStyles[prop]);
         }
       }
