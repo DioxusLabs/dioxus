@@ -172,11 +172,9 @@ impl HtmlEventConverter for NativeConverter {
 
     fn convert_window_resize_data(
         &self,
-        _event: &PlatformEventData,
+        event: &PlatformEventData,
     ) -> dioxus_html::WindowResizeData {
-        unimplemented!(
-            "todo: convert_window_resize_data in dioxus-native. requires support in blitz"
-        )
+        *event.downcast::<dioxus_html::WindowResizeData>().unwrap()
     }
 
     fn convert_visible_data(&self, _event: &PlatformEventData) -> VisibleData {

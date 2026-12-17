@@ -120,8 +120,8 @@ pub fn use_global_listener<Target: GlobalEventTarget>(
 /// [`WindowEventsExtension`](dioxus_html::events::WindowEventsExtension), which must
 /// be in scope; the prelude exports them.
 ///
-/// Web, Desktop and Native support these listeners, except that Native has no window
-/// `resize` yet. On other renderers, and during SSR, no listener is installed.
+/// Web, Desktop and Native support these listeners. On other renderers, and during SSR,
+/// no listener is installed.
 ///
 /// ```no_run
 /// use dioxus::prelude::*;

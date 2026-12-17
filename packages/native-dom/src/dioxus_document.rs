@@ -16,7 +16,8 @@ use blitz_dom::{
 use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
 use blitz_traits::net::{Entry, EntryValue};
 use dioxus_html::{
-    FormValue, GlobalEventInput, GlobalListeners, PlatformEventData, set_event_converter,
+    FormValue, GlobalEventInput, GlobalListeners, PlatformEventData, WindowResizeData,
+    set_event_converter,
 };
 use dioxus_vdom::{ElementId, Event, VirtualDom};
 use futures_util::task::noop_waker;
@@ -401,10 +402,13 @@ impl EventHandler for DioxusEventHandler<'_> {
             }
             DomEventData::Wheel(wevent) => Some(wrap_event_data(NativeWheelData(wevent.clone()))),
             DomEventData::Resize(revent) => Some(wrap_event_data(NativeResizeData(*revent))),
-            DomEventData::SelectStart
-            | DomEventData::WindowResize(_)
-            | DomEventData::WindowFocus
-            | DomEventData::WindowBlur => None,
+            DomEventData::WindowResize(revent) => Some(wrap_event_data(WindowResizeData::new(
+                revent.width as f64,
+                revent.height as f64,
+            ))),
+            DomEventData::SelectStart | DomEventData::WindowFocus | DomEventData::WindowBlur => {
+                None
+            }
 
             DomEventData::Focus(_) => Some(wrap_event_data(NativeFocusData)),
             DomEventData::Blur(_) => Some(wrap_event_data(NativeFocusData)),
@@ -503,6 +507,22 @@ impl EventHandler for DioxusEventHandler<'_> {
         };
 
         let bubbles = event.bubbles;
+
+        // The window is the target of a window resize, so its listeners run whatever
+        // their phase, and no element sees the event.
+        if matches!(event.data, DomEventData::WindowResize(_)) {
+            for capture in [true, false] {
+                run_global_listeners(
+                    &global_listeners,
+                    capture,
+                    &event_data,
+                    bubbles,
+                    event_state,
+                );
+            }
+            return;
+        }
+
         run_global_listeners(&global_listeners, true, &event_data, bubbles, event_state);
 
         // Get dioxus vdom id for node
