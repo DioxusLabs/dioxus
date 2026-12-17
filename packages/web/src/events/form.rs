@@ -74,11 +74,7 @@ impl HasFormData for WebFormData {
     }
 
     fn valid(&self) -> bool {
-        self.event
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
-            .map(|input| input.check_validity())
-            .unwrap_or(true)
+        is_form_data_valid(self.event.target().as_ref())
     }
 }
 
@@ -108,7 +104,23 @@ export function get_select_data(select) {
 
     return values;
 }
+
+// Named controls shadow a form's own properties, so call methods through the prototype.
+// Unlike checkValidity(), reading :invalid does not dispatch "invalid".
+export function is_form_data_valid(target) {
+    if (!(target instanceof Element)) {
+      return true;
+    }
+    let form = target;
+    if (!(target instanceof HTMLFormElement)) {
+      form = target.form instanceof HTMLFormElement
+        ? target.form
+        : Element.prototype.closest.call(target, "form");
+    }
+    return !Element.prototype.matches.call(form ?? target, ":invalid");
+}
 "#)]
 extern "C" {
+    fn is_form_data_valid(target: Option<&web_sys::EventTarget>) -> bool;
     fn get_select_data(select: &web_sys::HtmlSelectElement) -> Vec<String>;
 }
