@@ -429,7 +429,7 @@ export class NativeInterpreter extends JSChannel_ {
     }
 
     // If the target is an anchor tag, we want to intercept the click too, to prevent the browser from navigating
-    let a_element = target.closest("a");
+    const a_element = Element.prototype.closest.call(target, "a");
     if (a_element) {
       event.preventDefault();
 
