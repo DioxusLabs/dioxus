@@ -20,7 +20,9 @@ impl DioxusNativeNetProvider {
         #[cfg(feature = "net")]
         let inner_net_provider = Some(blitz_net::Provider::shared(net_waker.clone()));
         #[cfg(all(feature = "data-uri", not(feature = "net")))]
-        let inner_net_provider = Some(blitz_shell::DataUriNetProvider::shared(net_waker.clone()));
+        let inner_net_provider = Some(blitz_traits::net::DataUriNetProvider::shared(
+            net_waker.clone(),
+        ));
         #[cfg(all(not(feature = "data-uri"), not(feature = "net")))]
         let inner_net_provider = None;
 
