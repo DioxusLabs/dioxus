@@ -31,15 +31,12 @@ export function serializeEvent(
     extend(serializeKeyboardEvent(event));
   }
 
-  if (event instanceof InputEvent) {
-    extend(serializeInputEvent(event, target));
-    if (event.type === "beforeinput") {
-      extend({
-        input_type: event.inputType,
-        is_composing: event.isComposing,
-        data: event.data,
-      });
-    }
+  if (event instanceof InputEvent && event.type === "beforeinput") {
+    extend({
+      input_type: event.inputType,
+      is_composing: event.isComposing,
+      data: event.data,
+    });
   }
   if (event instanceof PointerEvent) {
     extend(serializePointerEvent(event));
@@ -93,14 +90,9 @@ export function serializeEvent(
     extend(serializeTouchEvent(event));
   }
 
-  if (
-    event.type === "submit" ||
-    event.type === "reset" ||
-    event.type === "click" ||
-    event.type === "change" ||
-    event.type === "input"
-  ) {
-    extend(serializeInputEvent(event as InputEvent, target));
+  // Checkboxes and radios fire plain Event instances for "input".
+  if (event instanceof InputEvent || includesFormValues(event)) {
+    extend(serializeInputEvent(event, target));
   }
 
   // If there's any files, we need to serialize them
@@ -184,8 +176,18 @@ export function serializeIntersectionEventDetail(
   }
 }
 
+function includesFormValues(event: Event): boolean {
+  return (
+    event.type === "submit" ||
+    event.type === "reset" ||
+    event.type === "click" ||
+    event.type === "change" ||
+    event.type === "input"
+  );
+}
+
 function serializeInputEvent(
-  event: InputEvent,
+  event: Event,
   target: EventTarget
 ): SerializedEvent {
   let contents: SerializedEvent = {};
@@ -493,34 +495,19 @@ export type SerializedFileData = {
 };
 
 export function extractSerializedFormValues(event: Event, target: HTMLElement): SerializedFormData {
-  let contents: SerializedFormData = {
-    values: []
-  };
-
-  // If there's a form...
-  let form = target.closest("form");
-
-  // If the target is an input, and the event is input or change, we want to get the value without going through the form
-  if (form) {
-    if (
-      event.type === "input"
-      || event.type === "change"
-      || event.type === "submit"
-      || event.type === "reset"
-      || event.type === "click"
-    ) {
-      // Passing the submitter includes the name/value of the button that submitted the form
-      const submitter = event instanceof SubmitEvent ? event.submitter : null;
-      contents = retrieveFormValues(form, submitter);
-    }
-  }
-
-  return contents;
+  // On submit and reset the form itself can have a control named "closest".
+  const form = Element.prototype.closest.call(target, "form");
+  // Passing the submitter includes the name/value of the button that submitted the form
+  const submitter = event instanceof SubmitEvent ? event.submitter : null;
+  return form instanceof HTMLFormElement && includesFormValues(event)
+    ? retrieveFormValues(form, submitter)
+    : { values: [] };
 }
 
 // todo: maybe encode spaces or something?
 // We encode select multiple as a comma separated list which breaks... when there's commas in the values
 function retrieveFormValues(form: HTMLFormElement, submitter: HTMLElement | null): SerializedFormData {
+  // Known side effect: constructing FormData also fires "formdata" outside submission.
   const formData = new FormData(form, submitter);
   const contents: SerializedFormObject[] = [];
 
@@ -539,7 +526,8 @@ function retrieveFormValues(form: HTMLFormElement, submitter: HTMLElement | null
   });
 
   return {
-    valid: form.checkValidity(),
+    // checkValidity() dispatches "invalid". A control named "matches" can shadow form.matches.
+    valid: Element.prototype.matches.call(form, ":valid"),
     values: contents
   };
 }
