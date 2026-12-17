@@ -13,3 +13,6 @@ serde = { workspace = true }
 default = []
 server = ["dioxus/server"]
 web = ["dioxus/web"]
+
+[lints]
+workspace = true

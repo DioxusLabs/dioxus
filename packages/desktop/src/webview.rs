@@ -523,6 +523,12 @@ impl WebviewInstance {
             webview = webview.with_background_color(color);
         }
 
+        #[cfg(target_os = "ios")]
+        if let Some(builder) = cfg.input_accessory_view_builder.take() {
+            use wry::WebViewBuilderExtIos;
+            webview = webview.with_input_accessory_view_builder(builder);
+        }
+
         for (name, handler) in cfg.protocols.drain(..) {
             #[cfg(feature = "tokio_runtime")]
             let tokio_rt = tokio::runtime::Handle::current();

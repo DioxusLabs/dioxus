@@ -1,3 +1,4 @@
+pub mod config;
 mod ios;
 mod linux;
 mod macos;
@@ -5,28 +6,58 @@ mod tools;
 mod updater;
 mod windows;
 
-use crate::PackageType;
-use crate::{BuildRequest, DebianSettings, MacOsSettings, WindowsSettings};
 use anyhow::Context;
 use anyhow::Result;
+pub use config::*;
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use tools::ResolvedTools;
 
 /// A completed bundle with its output paths.
 #[derive(Debug)]
-pub(crate) struct Bundle {
+pub struct Bundle {
     pub package_type: PackageType,
     pub bundle_paths: Vec<PathBuf>,
 }
 
-/// BundleContext wraps a BuildRequest and provides the settings API
-/// that bundle format modules need. This is the adapter between
-/// Dioxus build infrastructure and the individual bundler implementations.
-pub(crate) struct BundleContext<'a> {
-    pub(crate) build: &'a BuildRequest,
+/// Produces the Android App Bundle and returns its path.
+pub type AndroidGradleBundle<'a> =
+    Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<PathBuf>> + Send + 'a>> + Send + Sync + 'a>;
 
-    pub(crate) package_types: Vec<PackageType>,
+/// Metadata and paths for packaging an already-built application.
+pub struct BundleRequest<'a> {
+    pub product_name: String,
+    pub identifier: String,
+    pub version: String,
+    pub description: Option<String>,
+    pub authors: Vec<String>,
+    pub homepage: Option<String>,
+    pub license: Option<String>,
+    pub executable_name: String,
+    pub main_exe: PathBuf,
+    pub bundle_dir: PathBuf,
+    pub asset_dir: PathBuf,
+    pub crate_dir: PathBuf,
+    pub target_triple: String,
+    /// Path to the assembled iOS app, required for `IosApp` and `Ipa`.
+    pub ios_app_dir: Option<PathBuf>,
+    /// Path to the assembled APK, required for `Apk`.
+    pub android_apk_path: Option<PathBuf>,
+    /// Callback required for `Aab`, invoked when that format is packaged.
+    pub android_gradle_bundle: Option<AndroidGradleBundle<'a>>,
+    pub config: BundleConfig,
+    pub tools_dir: PathBuf,
+    pub prefer_no_downloads: bool,
+    /// HTTP client for tool downloads; defaults to rustls with bundled webpki roots.
+    pub http_client: Option<reqwest::Client>,
+}
+
+/// Packaging settings and pre-resolved resources and tools.
+pub struct BundleContext<'a> {
+    request: BundleRequest<'a>,
+    package_types: Vec<PackageType>,
 
     /// Pre-computed resource map: source path -> target path in bundle
     pub(crate) resources_map: HashMap<String, String>,
@@ -36,19 +67,14 @@ pub(crate) struct BundleContext<'a> {
 }
 
 impl<'a> BundleContext<'a> {
-    /// Create a new BundleContext from a BuildRequest and optional package types.
-    pub(crate) async fn new(
-        build: &'a BuildRequest,
-        package_types: &Option<Vec<PackageType>>,
-    ) -> Result<Self> {
-        let package_types = package_types.clone().unwrap_or_default();
-
+    /// Resolve resources and tools needed for the requested package types.
+    pub async fn new(request: BundleRequest<'a>, package_types: Vec<PackageType>) -> Result<Self> {
         // Build the resources map from assets + config resources
         let mut resources_map = HashMap::new();
 
-        let asset_dir = build.bundle_asset_dir();
+        let asset_dir = &request.asset_dir;
         if asset_dir.exists() {
-            for entry in walkdir::WalkDir::new(&asset_dir) {
+            for entry in walkdir::WalkDir::new(asset_dir) {
                 let entry = entry?;
                 let path = entry.path();
                 if path.is_file() {
@@ -56,53 +82,33 @@ impl<'a> BundleContext<'a> {
                         .canonicalize()
                         .with_context(|| format!("Failed to canonicalize {entry:?}"))?;
                     let new =
-                        PathBuf::from("assets").join(path.strip_prefix(&asset_dir).unwrap_or(path));
+                        PathBuf::from("assets").join(path.strip_prefix(asset_dir).unwrap_or(path));
                     resources_map.insert(old.display().to_string(), new.display().to_string());
                 }
             }
         }
 
         // Merge in any custom resources from config
-        if let Some(resources) = &build.config.bundle.resources {
+        if let Some(resources) = &request.config.resources {
             for resource_path in resources {
                 resources_map.insert(resource_path.clone(), String::new());
             }
         }
 
-        let tools_dir = crate::Workspace::tools_dir();
-        let _ = std::fs::create_dir_all(&tools_dir);
-
-        let arch = {
-            let target = build.triple.to_string();
-            if target.starts_with("x86_64") {
-                Arch::X86_64
-            } else if target.starts_with('i') {
-                Arch::X86
-            } else if target.starts_with("arm") && target.ends_with("hf") {
-                Arch::Armhf
-            } else if target.starts_with("arm") {
-                Arch::Armel
-            } else if target.starts_with("aarch64") {
-                Arch::AArch64
-            } else if target.starts_with("riscv64") {
-                Arch::Riscv64
-            } else if target.starts_with("universal") {
-                Arch::Universal
-            } else if cfg!(target_arch = "x86_64") {
-                Arch::X86_64
-            } else if cfg!(target_arch = "aarch64") {
-                Arch::AArch64
-            } else {
-                Arch::X86_64
-            }
-        };
-
-        let windows_settings = build.config.bundle.windows.clone().unwrap_or_default();
-        let tools =
-            tools::resolve_tools(&tools_dir, &package_types, &windows_settings, arch).await?;
+        let _ = std::fs::create_dir_all(&request.tools_dir);
+        let windows_settings = request.config.windows.clone().unwrap_or_default();
+        let tools = tools::resolve_tools(
+            &request.tools_dir,
+            &package_types,
+            &windows_settings,
+            Arch::from_target(&request.target_triple),
+            request.prefer_no_downloads,
+            request.http_client.as_ref(),
+        )
+        .await?;
 
         Ok(Self {
-            build,
+            request,
             package_types,
             resources_map,
             tools,
@@ -131,7 +137,7 @@ impl<'a> BundleContext<'a> {
     /// The returned [`Bundle`] values are the canonical record of what was emitted by
     /// the bundling pass. Later steps such as updater packaging rely on these paths
     /// rather than rediscovering artifacts on disk.
-    pub(crate) async fn bundle_project(&self) -> Result<Vec<Bundle>> {
+    pub async fn bundle_project(&self) -> Result<Vec<Bundle>> {
         let mut package_types = self.package_types();
 
         // Sort so dependencies come first (e.g. .app before .dmg)
@@ -214,54 +220,53 @@ impl<'a> BundleContext<'a> {
     }
 
     /// The package types to bundle.
-    pub(crate) fn package_types(&self) -> Vec<PackageType> {
+    pub fn package_types(&self) -> Vec<PackageType> {
         self.package_types.clone()
     }
 
     /// The product name.
     pub(crate) fn product_name(&self) -> String {
-        self.build.bundled_app_name()
+        self.request.product_name.clone()
     }
 
     /// The bundle identifier (e.g. "com.example.app").
     pub(crate) fn bundle_identifier(&self) -> String {
-        self.build.bundle_identifier()
+        self.request.identifier.clone()
     }
 
     /// The publisher name.
     pub(crate) fn publisher(&self) -> Option<&str> {
-        self.build.config.bundle.publisher.as_deref()
+        self.request.config.publisher.as_deref()
     }
 
     /// The version string from Cargo.toml.
     pub(crate) fn version_string(&self) -> String {
-        self.build.package().version.to_string()
+        self.request.version.clone()
     }
 
     /// The short description.
     pub(crate) fn short_description(&self) -> String {
-        self.build
+        self.request
             .config
-            .bundle
             .short_description
             .clone()
-            .or_else(|| self.build.package().description.clone())
+            .or_else(|| self.request.description.clone())
             .unwrap_or_default()
     }
 
     /// The long description.
     pub(crate) fn long_description(&self) -> Option<&str> {
-        self.build.config.bundle.long_description.as_deref()
+        self.request.config.long_description.as_deref()
     }
 
     /// The copyright string.
     pub(crate) fn copyright_string(&self) -> Option<&str> {
-        self.build.config.bundle.copyright.as_deref()
+        self.request.config.copyright.as_deref()
     }
 
     /// The authors list.
     pub(crate) fn authors(&self) -> &[String] {
-        &self.build.package().authors
+        &self.request.authors
     }
 
     /// Authors as a comma-separated string.
@@ -276,8 +281,7 @@ impl<'a> BundleContext<'a> {
 
     /// The homepage URL.
     pub(crate) fn homepage_url(&self) -> Option<String> {
-        self.build
-            .package()
+        self.request
             .homepage
             .as_ref()
             .filter(|hp| !hp.is_empty())
@@ -286,71 +290,47 @@ impl<'a> BundleContext<'a> {
 
     /// The license string.
     pub(crate) fn license(&self) -> Option<&str> {
-        self.build.package().license.as_deref()
+        self.request.license.as_deref()
     }
 
     /// The app category string.
     pub(crate) fn app_category(&self) -> Option<&str> {
-        self.build.config.bundle.category.as_deref()
+        self.request.config.category.as_deref()
     }
 
     /// The main binary name (without extension).
     pub(crate) fn main_binary_name(&self) -> &str {
-        self.build.executable_name()
+        &self.request.executable_name
     }
 
     /// The path to the main binary.
     pub(crate) fn main_binary_path(&self) -> PathBuf {
-        self.build.main_exe()
+        self.request.main_exe.clone()
     }
 
     /// The output directory for bundles.
     pub(crate) fn project_out_directory(&self) -> PathBuf {
-        self.build.bundle_dir(self.build.bundle)
+        self.request.bundle_dir.clone()
     }
 
     /// The target triple string.
     pub(crate) fn target(&self) -> String {
-        self.build.triple.to_string()
+        self.request.target_triple.clone()
     }
 
     /// The binary architecture.
-    pub(crate) fn binary_arch(&self) -> Arch {
-        let target = self.target();
-        if target.starts_with("x86_64") {
-            Arch::X86_64
-        } else if target.starts_with('i') {
-            Arch::X86
-        } else if target.starts_with("arm") && target.ends_with("hf") {
-            Arch::Armhf
-        } else if target.starts_with("arm") {
-            Arch::Armel
-        } else if target.starts_with("aarch64") {
-            Arch::AArch64
-        } else if target.starts_with("riscv64") {
-            Arch::Riscv64
-        } else if target.starts_with("universal") {
-            Arch::Universal
-        } else {
-            // Default to the host arch
-            if cfg!(target_arch = "x86_64") {
-                Arch::X86_64
-            } else if cfg!(target_arch = "aarch64") {
-                Arch::AArch64
-            } else {
-                Arch::X86_64
-            }
-        }
+    pub fn binary_arch(&self) -> Arch {
+        Arch::from_target(&self.request.target_triple)
     }
 
     /// Icon file paths from config, canonicalized relative to the crate dir.
     pub(crate) fn icon_files(&self) -> Result<Vec<PathBuf>> {
         let mut icons = Vec::new();
-        if let Some(icon_paths) = &self.build.config.bundle.icon {
+        if let Some(icon_paths) = &self.request.config.icon {
             for icon in icon_paths {
                 let icon_path = self
-                    .build
-                    .crate_dir()
+                    .request
+                    .crate_dir
                     .join(icon)
                     .canonicalize()
                     .with_context(|| format!("Failed to canonicalize icon path: {icon}"))?;
@@ -391,7 +371,7 @@ impl<'a> BundleContext<'a> {
     /// Copy external binaries to the given path.
     pub(crate) fn copy_external_binaries(&self, dest: &Path) -> Result<Vec<PathBuf>> {
         let mut paths = Vec::new();
-        if let Some(bins) = &self.build.config.bundle.external_bin {
+        if let Some(bins) = &self.request.config.external_bin {
             let target = self.target();
             for bin in bins {
                 let src = PathBuf::from(format!("{bin}-{target}"));
@@ -412,28 +392,28 @@ impl<'a> BundleContext<'a> {
 
     /// The crate directory (where Cargo.toml is).
     pub(crate) fn crate_dir(&self) -> PathBuf {
-        self.build.crate_dir()
+        self.request.crate_dir.clone()
     }
 
     /// Debian settings from config.
     pub(crate) fn deb(&self) -> DebianSettings {
-        self.build.config.bundle.deb.clone().unwrap_or_default()
+        self.request.config.deb.clone().unwrap_or_default()
     }
 
     /// macOS settings from config.
     pub(crate) fn macos(&self) -> MacOsSettings {
-        self.build.config.bundle.macos.clone().unwrap_or_default()
+        self.request.config.macos.clone().unwrap_or_default()
     }
 
     /// Windows settings from config.
     pub(crate) fn windows(&self) -> WindowsSettings {
-        self.build.config.bundle.windows.clone().unwrap_or_default()
+        self.request.config.windows.clone().unwrap_or_default()
     }
 }
 
 /// The architecture of the target binary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Arch {
+pub enum Arch {
     X86_64,
     X86,
     AArch64,
@@ -444,6 +424,28 @@ pub(crate) enum Arch {
 }
 
 impl Arch {
+    fn from_target(target: &str) -> Self {
+        if target.starts_with("x86_64") {
+            Self::X86_64
+        } else if target.starts_with('i') {
+            Self::X86
+        } else if target.starts_with("arm") && target.ends_with("hf") {
+            Self::Armhf
+        } else if target.starts_with("arm") {
+            Self::Armel
+        } else if target.starts_with("aarch64") {
+            Self::AArch64
+        } else if target.starts_with("riscv64") {
+            Self::Riscv64
+        } else if target.starts_with("universal") {
+            Self::Universal
+        } else if cfg!(target_arch = "aarch64") {
+            Self::AArch64
+        } else {
+            Self::X86_64
+        }
+    }
+
     pub(crate) fn as_str(&self) -> &'static str {
         match self {
             Arch::X86_64 => "x86_64",
@@ -862,7 +864,103 @@ pub(crate) fn zip_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::zip_dir_recursive;
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn bundle_request(dir: &Path) -> BundleRequest<'static> {
+        BundleRequest {
+            product_name: "Test".into(),
+            identifier: "com.example.test".into(),
+            version: "0.1.0".into(),
+            description: None,
+            authors: Vec::new(),
+            homepage: None,
+            license: None,
+            executable_name: "test".into(),
+            main_exe: dir.join("test"),
+            bundle_dir: dir.join("bundle"),
+            asset_dir: dir.join("assets"),
+            crate_dir: dir.to_path_buf(),
+            target_triple: "aarch64-linux-android".into(),
+            ios_app_dir: None,
+            android_apk_path: None,
+            android_gradle_bundle: None,
+            config: BundleConfig::default(),
+            tools_dir: dir.join("tools"),
+            prefer_no_downloads: true,
+            http_client: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn bundles_staged_outputs_and_runs_gradle_only_for_aab() {
+        let dir = tempfile::tempdir().unwrap();
+        let apk = dir.path().join("test.apk");
+        std::fs::write(&apk, []).unwrap();
+        let app = dir.path().join("Test.app");
+        std::fs::create_dir(&app).unwrap();
+        let aab = dir.path().join("test.aab");
+        let called = AtomicBool::new(false);
+        let request = BundleRequest {
+            ios_app_dir: Some(app.clone()),
+            android_apk_path: Some(apk.clone()),
+            android_gradle_bundle: Some(Box::new(|| {
+                Box::pin(async {
+                    called.store(true, Ordering::Relaxed);
+                    Ok(aab.clone())
+                })
+            })),
+            ..bundle_request(dir.path())
+        };
+        let ctx = BundleContext::new(
+            request,
+            vec![PackageType::IosApp, PackageType::Apk, PackageType::Aab],
+        )
+        .await
+        .unwrap();
+        assert!(!called.load(Ordering::Relaxed));
+        let bundles = ctx.bundle_project().await.unwrap();
+        assert!(called.load(Ordering::Relaxed));
+        assert_eq!(
+            bundles
+                .into_iter()
+                .map(|bundle| (bundle.package_type, bundle.bundle_paths))
+                .collect::<Vec<_>>(),
+            vec![
+                (PackageType::IosApp, vec![app]),
+                (PackageType::Apk, vec![apk]),
+                (PackageType::Aab, vec![aab.clone()]),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn no_package_types_produces_no_bundles() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = BundleContext::new(bundle_request(dir.path()), vec![])
+            .await
+            .unwrap();
+        assert!(ctx.bundle_project().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn missing_platform_inputs_report_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        for (package_type, expected) in [
+            (PackageType::IosApp, "iOS app bundle path is required"),
+            (PackageType::Apk, "APK path is required"),
+            (
+                PackageType::Aab,
+                "Android Gradle bundle callback is required",
+            ),
+        ] {
+            let ctx = BundleContext::new(bundle_request(dir.path()), vec![package_type])
+                .await
+                .unwrap();
+            let err = ctx.bundle_project().await.unwrap_err();
+            assert!(err.to_string().contains(expected), "{err:#}");
+        }
+    }
 
     #[test]
     fn zip_dir_preserves_layout_and_permissions() {

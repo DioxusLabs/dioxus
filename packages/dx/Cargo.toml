@@ -7,16 +7,19 @@ description = "CLI for building fullstack web, desktop, and mobile apps with a s
 repository = "https://github.com/DioxusLabs/dioxus/"
 license = "MIT OR Apache-2.0"
 keywords = ["mobile", "gui", "cli", "dioxus", "wasm"]
-rust-version = "1.93.0"
+rust-version = "1.96.1"
 
 [dependencies]
 dioxus-autofmt = { workspace = true }
+dioxus-check = { workspace = true }
 dioxus-rsx-rosetta = { workspace = true }
 dioxus-rsx = { workspace = true }
 dioxus-rsx-hotreload = { workspace = true }
 dioxus-html = { workspace = true, features = ["hot-reload"] }
 dioxus-vdom = { workspace = true, features = ["serialize"] }
 dioxus-devtools-types = { workspace = true }
+dx-asset-optimizer = { workspace = true }
+dx-bundler = { workspace = true }
 dx-env = { workspace = true }
 dioxus-cli-config = { workspace = true }
 dx-wire-format = { workspace = true }
@@ -60,14 +63,7 @@ axum = { workspace = true, default-features = true, features = ["ws"] }
 axum-server = { workspace = true, features = ["tls-rustls-no-provider"] }
 axum-extra = { workspace = true, features = ["typed-header"] }
 tower-http = { workspace = true, features = ["full"] }
-owo-colors = { workspace = true, features = ["supports-colors"] }
-proc-macro2 = { workspace = true, features = ["span-locations"] }
-syn = { workspace = true, features = [
-    "full",
-    "extra-traits",
-    "visit",
-    "visit-mut",
-] }
+syn = { workspace = true, features = ["full"] }
 
 walkdir = { workspace = true }
 dunce = { workspace = true }
@@ -84,12 +80,9 @@ which = { version = "8.0.0" }
 # plugin packages
 open = { workspace = true }
 cargo-generate = "=0.25.0"
-# cargo-generate pulls in liquid -> kstring. kstring 2.0.3 raised its
-# rust-version to 1.96, above the toolchain the workspace builds with.
-kstring = "=2.0.2"
-# cargo-generate also pulls in cargo-util-schemas. 0.14.2 raised its rust-version
-# to 1.96, above the toolchain the workspace builds with.
-cargo-util-schemas = "=0.14.1"
+# cargo-generate also pulls in cargo-util-schemas. 0.14.3 raised its rust-version
+# to 1.97, above the workspace MSRV.
+cargo-util-schemas = "=0.14.2"
 toml_edit = "0.25.11"
 
 # formatting
@@ -97,12 +90,6 @@ toml_edit = "0.25.11"
 prettyplease = { workspace = true }
 
 # Assets
-lightningcss = { version = "1.0.0-alpha.72", default-features = false, features = ["browserslist", "into_owned"] }
-grass = "0.13.4"
-codemap = "0.1.3"
-mozjpeg = { version = "0.10.13", default-features = false, features = ["parallel"] }
-imagequant = "4.4.0"
-png = "0.17.16"
 brotli = "8.0.1"
 ignore = "0.4.23"
 const-serialize = { workspace = true, features = ["serde"] }
@@ -142,14 +129,9 @@ handlebars = "6.3.2"
 walrus = { workspace = true, features = ["parallel"] }
 wasmparser = { workspace = true }
 
-# bundler dependencies
-icns = { workspace = true }
-image = { workspace = true, features = ["default"] }
 zip = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
-md5 = { workspace = true }
-rpm = { workspace = true }
 include_dir = "0.7.4"
 flate2 = "1.1.2"
 tar = "0.4.45"
@@ -171,8 +153,6 @@ fs2 = "0.4.3"
 sentry-backtrace = "0.42.0"
 nucleo = "0.5.0"
 
-# 0.5.12 rust-version is too high
-home = "=0.5.11"
 clap_complete = { version = "4.5.65", features = ["unstable-dynamic"] }
 
 [target.'cfg(target_env = "musl")'.dependencies]
@@ -191,8 +171,6 @@ name = "dx"
 
 [dev-dependencies]
 escargot = "0.5"
-indoc = "2.0.6"
-pretty_assertions = { workspace = true }
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/dx-{ target }{ archive-suffix }"
@@ -200,3 +178,6 @@ pkg-fmt = "zip"
 
 [package.metadata.docs.rs]
 all-features = false
+
+[lints]
+workspace = true

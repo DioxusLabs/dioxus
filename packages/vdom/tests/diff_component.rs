@@ -224,7 +224,7 @@ fn same_component_empty_output_rerender_uses_owner_slot_site() {
     #[allow(non_snake_case)]
     fn Child() -> Element {
         CHILD_SCOPE.with(|scope| scope.set(Some(current_scope_id())));
-        if generation() % 2 == 0 {
+        if generation().is_multiple_of(2) {
             rsx! {}
         } else {
             rsx! { span { "middle" } }

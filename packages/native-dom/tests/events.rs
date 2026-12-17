@@ -30,7 +30,7 @@ fn config() -> DocumentConfig {
 
 fn resolve(doc: &mut BaseDocument) {
     doc.viewport_mut().window_size = (300, 300);
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
 }
 
 fn document(html: &str) -> BaseDocument {

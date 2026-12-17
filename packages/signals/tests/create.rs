@@ -83,7 +83,7 @@ fn drop_signals() {
     let mut dom = VirtualDom::new(|| {
         let generation = generation();
 
-        let count = if generation % 2 == 0 { 10 } else { 0 };
+        let count = if generation.is_multiple_of(2) { 10 } else { 0 };
         rsx! {
             for _ in 0..count {
                 Child {}

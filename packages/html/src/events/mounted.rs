@@ -68,6 +68,11 @@ pub trait RenderedElementBacking: std::any::Any {
     ) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
         Box::pin(async { Err(MountedError::NotSupported) })
     }
+
+    /// Wait for all currently active CSS animations and transitions on this element to finish
+    fn await_all_animations(&self) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        Box::pin(async { Err(MountedError::NotSupported) })
+    }
 }
 
 impl RenderedElementBacking for () {
@@ -236,6 +241,15 @@ impl MountedData {
         pointer_id: i32,
     ) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
         self.inner.release_pointer_capture(pointer_id)
+    }
+
+    /// Wait for all currently active CSS animations and transitions on this element to finish.
+    ///
+    /// Resolves immediately if the element has no active animations. If an animation is canceled
+    /// before finishing, it is treated as settled rather than an error.
+    #[doc(alias = "getAnimations")]
+    pub fn await_all_animations(&self) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        self.inner.await_all_animations()
     }
 
     /// Downcast this event to a concrete event type

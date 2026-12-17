@@ -1,3 +1,6 @@
+[lints.clippy]
+collapsible_if = "allow"
+
 [lints.rust]
 # Allow `#[cfg(coverage_nightly)]` to gate nightly-only coverage attributes
 # (`#![feature(coverage_attribute)]` and `#[coverage(off)]`) on
@@ -15,7 +18,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/DioxusLabs/dioxus/"
 homepage = "https://dioxuslabs.com"
 keywords = ["web", "desktop", "mobile", "gui", "wasm"]
-rust-version = "1.85.0"
+rust-version = "1.96.1"
 
 [lib]
 bench = false

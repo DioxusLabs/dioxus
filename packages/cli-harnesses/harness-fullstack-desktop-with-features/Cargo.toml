@@ -13,3 +13,6 @@ anyhow = { workspace = true, optional = true }
 desktop=["dioxus/desktop", "has_anyhow"]
 has_anyhow=["dep:anyhow"]
 server=["dioxus/server"]
+
+[lints]
+workspace = true

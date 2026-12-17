@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 repository = "https://github.com/DioxusLabs/dioxus/"
 homepage = "https://dioxuslabs.com"
-rust-version = "1.85.0"
+rust-version = "1.96.1"
 
 [dependencies]
 dioxus-vdom = { workspace = true }
@@ -16,3 +16,6 @@ pretty_assertions = { workspace = true }
 
 [dev-dependencies]
 dioxus = { path = "../dioxus" }
+
+[lints]
+workspace = true

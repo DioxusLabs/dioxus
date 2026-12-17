@@ -59,3 +59,6 @@ server = [
     "dep:tower",
 ]
 web = ["dioxus/web", "dep:dioxus-web"]
+
+[lints]
+workspace = true

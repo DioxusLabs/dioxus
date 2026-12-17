@@ -1,6 +1,7 @@
 use blitz_shell::{BlitzApplication, BlitzShellProxy, View};
-use dioxus_history::{History, MemoryHistory};
-use dioxus_vdom::{ScopeId, provide_context};
+use dioxus_history::History;
+use dioxus_signals::Signal;
+use dioxus_vdom::{ScopeId, provide_context, try_consume_context};
 use std::rc::Rc;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
@@ -14,7 +15,9 @@ use winit::platform::macos::ApplicationHandlerExtMacOS;
 use crate::DioxusNativeWindowRenderer;
 #[cfg(feature = "devtools")]
 use crate::KeyboardShortcut;
+use crate::color_scheme::{ColorScheme, WindowColorScheme};
 use crate::event_handlers::WindowEventHandlers;
+use crate::history::DioxusNativeHistory;
 use crate::{BlitzShellEvent, DioxusDocument, WindowConfig, contexts::DioxusNativeDocument};
 #[cfg(feature = "devtools")]
 use winit::keyboard::{ModifiersState, PhysicalKey};
@@ -33,6 +36,18 @@ pub enum DioxusNativeEvent {
         name: String,
         attributes: Vec<(String, String)>,
         contents: Option<String>,
+    },
+
+    /// Override a window's color scheme, or follow the system theme again with `None`
+    SetColorScheme {
+        window: WindowId,
+        scheme: Option<ColorScheme>,
+    },
+
+    /// Navigate a document's history to an in-app route (e.g. from a plain `<a href>` click)
+    Navigate {
+        source_document: usize,
+        route: String,
     },
 }
 
@@ -158,6 +173,32 @@ impl DioxusNativeApplication {
                 }
             }
 
+            DioxusNativeEvent::SetColorScheme { window, scheme } => {
+                if let Some(window) = self.inner.windows.get_mut(window) {
+                    window.set_theme_override(scheme.map(Into::into));
+                    sync_color_scheme(window);
+                }
+            }
+
+            DioxusNativeEvent::Navigate {
+                source_document,
+                route,
+            } => {
+                for window in self.inner.windows.values_mut() {
+                    if window.doc.inner().id() == *source_document {
+                        let doc = window.downcast_doc_mut::<DioxusDocument>();
+                        let navigated = doc.vdom.in_scope(ScopeId::ROOT, || {
+                            try_consume_context::<Rc<DioxusNativeHistory>>()
+                                .is_some_and(|history| history.navigate(route.clone()))
+                        });
+                        if navigated {
+                            window.poll();
+                        }
+                        break;
+                    }
+                }
+            }
+
             // Suppress unused variable warning
             #[cfg(not(all(feature = "hot-reload", debug_assertions)))]
             #[allow(unreachable_patterns)]
@@ -200,9 +241,16 @@ impl ApplicationHandler for DioxusNativeApplication {
             let winit_window = Arc::clone(&window.window);
             let renderer = window.renderer.clone();
             let window_id = window.window_id();
+            let color_scheme = ColorScheme::from(window.current_theme());
+            let proxy = self.inner.proxy.clone();
             let doc = window.downcast_doc_mut::<DioxusDocument>();
 
             doc.vdom.in_scope(ScopeId::ROOT, || {
+                provide_context(WindowColorScheme {
+                    scheme: Signal::new(color_scheme),
+                    proxy,
+                    window: window_id,
+                });
                 let shared: Rc<dyn dioxus_document::Document> = Rc::new(DioxusNativeDocument::new(
                     self.inner.proxy.clone(),
                     window_id,
@@ -217,9 +265,12 @@ impl ApplicationHandler for DioxusNativeApplication {
                 .in_scope(ScopeId::ROOT, move || provide_context(shell_provider));
 
             // Add history
-            let history_provider: Rc<dyn History> = Rc::new(MemoryHistory::default());
-            doc.vdom
-                .in_scope(ScopeId::ROOT, move || provide_context(history_provider));
+            let native_history = Rc::new(DioxusNativeHistory::default());
+            let history_provider: Rc<dyn History> = native_history.clone();
+            doc.vdom.in_scope(ScopeId::ROOT, move || {
+                provide_context(history_provider);
+                provide_context(native_history);
+            });
 
             // Add renderer
             doc.vdom
@@ -258,7 +309,11 @@ impl ApplicationHandler for DioxusNativeApplication {
         }
         self.event_handlers
             .apply_event(window_id, &event, event_loop);
+        let theme_changed = matches!(event, WindowEvent::ThemeChanged(_));
         self.inner.window_event(event_loop, window_id, event);
+        if theme_changed && let Some(window) = self.inner.windows.get_mut(&window_id) {
+            sync_color_scheme(window);
+        }
     }
 
     fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
@@ -273,4 +328,17 @@ impl ApplicationHandler for DioxusNativeApplication {
             }
         }
     }
+}
+
+/// Update the window's color scheme signal from the scheme Blitz renders with
+fn sync_color_scheme(window: &mut View<DioxusNativeWindowRenderer>) {
+    let scheme = ColorScheme::from(window.current_theme());
+    let doc = window.downcast_doc_mut::<DioxusDocument>();
+    doc.vdom.in_scope(ScopeId::ROOT, || {
+        if let Some(context) = try_consume_context::<WindowColorScheme>() {
+            context.update(scheme);
+        }
+    });
+    window.poll();
+    window.request_redraw();
 }

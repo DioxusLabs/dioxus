@@ -31,3 +31,6 @@ dioxus = { path = "../dioxus", features = ["fullstack"] }
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 serde_json = { workspace = true }
 wasm-bindgen-test = { workspace = true }
+
+[lints]
+workspace = true

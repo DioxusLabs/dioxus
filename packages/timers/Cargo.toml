@@ -22,3 +22,6 @@ gloo-timers = { workspace = true, features = ["futures"] }
 
 [dev-dependencies]
 dioxus = { path = "../dioxus", features = ["timers"] }
+
+[lints]
+workspace = true

@@ -10,3 +10,6 @@ path = "src/lib.rs"
 [dependencies]
 dioxus-stores = { path = "../.." }
 dioxus-signals = { path = "../../../signals" }
+
+[lints]
+workspace = true

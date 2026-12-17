@@ -13,7 +13,7 @@ pub(crate) struct TailwindCli {
 
 impl TailwindCli {
     const V3_TAG: &'static str = "v3.4.15";
-    const V4_TAG: &'static str = "v4.1.5";
+    const V4_TAG: &'static str = "v4.3.5";
 
     pub(crate) fn new(version: String) -> Self {
         Self { version }
@@ -243,7 +243,7 @@ impl TailwindCli {
     fn git_install_url(&self) -> Option<String> {
         // eg:
         //
-        // https://github.com/tailwindlabs/tailwindcss/releases/download/v4.1.5/tailwindcss-linux-arm64
+        // https://github.com/tailwindlabs/tailwindcss/releases/download/v4.3.5/tailwindcss-linux-arm64
         //
         // tailwindcss-linux-arm64
         // tailwindcss-linux-x64

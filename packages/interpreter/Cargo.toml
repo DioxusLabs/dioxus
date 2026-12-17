@@ -43,3 +43,6 @@ webonly = [
 ]
 binary-protocol = ["sledgehammer", "dep:dioxus-vdom", "dep:dioxus-html"]
 minimal_bindings = []
+
+[lints]
+workspace = true

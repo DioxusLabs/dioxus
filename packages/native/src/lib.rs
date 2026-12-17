@@ -10,11 +10,13 @@
 //!  - `tracing`: Enables tracing support.
 
 mod assets;
+mod color_scheme;
 mod config;
 mod contexts;
 mod dioxus_application;
 mod dioxus_renderer;
 mod event_handlers;
+mod history;
 mod hooks;
 mod link_handler;
 mod shortcut;
@@ -63,6 +65,7 @@ pub use {
 
 use blitz_dom::StyleThreading;
 pub use blitz_dom::{FontContext, Widget, build_single_font_ctx};
+pub use color_scheme::{ColorScheme, set_color_scheme, use_color_scheme};
 pub use config::Config;
 pub use event_handlers::WinitEventHandlerId;
 pub use hooks::{use_back_button, use_window_event};
@@ -211,7 +214,8 @@ pub fn launch_cfg_with_props<P: Clone + 'static, M: 'static>(
     #[cfg(not(feature = "html"))]
     let html_parser_provider = None;
 
-    let navigation_provider = Some(Arc::new(DioxusNativeNavigationProvider) as _);
+    let navigation_provider =
+        Some(Arc::new(DioxusNativeNavigationProvider::new(proxy.clone())) as _);
 
     // Create document + window from the baked virtualdom
     let doc = DioxusDocument::new(
@@ -249,5 +253,5 @@ pub fn launch_cfg_with_props<P: Clone + 'static, M: 'static>(
     application.set_devtools_shortcuts(devtools_shortcuts);
 
     // Run event loop
-    event_loop.run_app(application).unwrap();
+    event_loop.run_app(Box::new(application)).unwrap();
 }

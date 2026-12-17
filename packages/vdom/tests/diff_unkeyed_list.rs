@@ -200,7 +200,7 @@ fn remove_many() {
 fn replace_and_add_items() {
     fn app() -> Element {
         let items = (0..generation()).map(|_| {
-            if generation() % 2 == 0 {
+            if generation().is_multiple_of(2) {
                 VNode::empty()
             } else {
                 rsx! {
@@ -242,7 +242,7 @@ fn replace_and_add_items() {
 #[test]
 fn nested_unkeyed_lists() {
     fn app() -> Element {
-        let content = if generation() % 2 == 0 {
+        let content = if generation().is_multiple_of(2) {
             vec!["5\n6"]
         } else {
             vec!["1\n2", "3\n4"]

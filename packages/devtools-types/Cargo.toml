@@ -13,3 +13,6 @@ keywords = ["dom", "ui", "gui", "react", ]
 serde = { workspace = true, features = ["derive"] }
 dioxus-vdom = { workspace = true, features = ["serialize"] }
 subsecond-types = { workspace = true }
+
+[lints]
+workspace = true

@@ -2,7 +2,7 @@
 name = "manganis-macro"
 version.workspace = true
 edition = "2024"
-rust-version = "1.85.0"
+rust-version = "1.96.1"
 authors = ["Evan Almloff"]
 description = "Ergonomic, automatic, cross crate asset collection and optimization"
 license = "MIT OR Apache-2.0"
@@ -29,3 +29,6 @@ default = []
 [dev-dependencies]
 manganis = { path = "../manganis" }
 tempfile = { workspace = true }
+
+[lints]
+workspace = true

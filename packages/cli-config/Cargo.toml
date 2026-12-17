@@ -14,3 +14,6 @@ dx-env = { workspace = true }
 
 [features]
 web = ["dx-env/web"]
+
+[lints]
+workspace = true

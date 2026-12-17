@@ -116,3 +116,6 @@ ws = ["dep:tokio-tungstenite", "dep:tungstenite"]
 
 [package.metadata.docs.rs]
 cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
+
+[lints]
+workspace = true
