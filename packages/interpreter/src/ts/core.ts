@@ -9,6 +9,7 @@ export type NodeId = number;
 // interpreter attaches at runtime.
 interface ListenerElement extends Element {
   listening?: number;
+  localListeners?: Set<string>;
 }
 
 // A stack entry pairs a DOM node with the ElementId it was pushed under, or
@@ -16,16 +17,12 @@ interface ListenerElement extends Element {
 type StackEntry = [Node, NodeId | null];
 
 export class BaseInterpreter {
-  // non bubbling events listen at the element the listener was created at
+  // bubbling events can listen at the root element
   global: {
     [key: string]: { active: number; callback: EventListener };
   };
-  // bubbling events can listen at the root element
-  local: {
-    [key: string]: {
-      [key: string]: EventListener;
-    };
-  };
+  // count of elements with non-bubbling listeners attached directly to them
+  localCount: number;
 
   root: HTMLElement;
   handler: EventListener;
@@ -42,7 +39,7 @@ export class BaseInterpreter {
 
   initialize(root: HTMLElement, handler: EventListener | null = null) {
     this.global = {};
-    this.local = {};
+    this.localCount = 0;
     this.root = root;
 
     this.nodes = [root];
@@ -54,8 +51,23 @@ export class BaseInterpreter {
     root.setAttribute("data-dioxus-id", "0");
   }
 
+  isActiveTarget(target: Element): boolean {
+    if (!target.isConnected) {
+      return false;
+    }
+    const id = target.getAttribute("data-dioxus-id");
+    if (id === null) {
+      return false;
+    }
+    return this.nodes[parseInt(id)] === target;
+  }
+
   handleResizeEvent(entry: ResizeObserverEntry) {
     const target = entry.target;
+    if (!this.isActiveTarget(target)) {
+      this.removeResizeObserver(target);
+      return;
+    }
 
     let event = new CustomEvent<ResizeObserverEntry>("resize", {
       bubbles: false,
@@ -85,6 +97,10 @@ export class BaseInterpreter {
 
   handleIntersectionEvent(entry: IntersectionObserverEntry) {
     const target = entry.target;
+    if (!this.isActiveTarget(target)) {
+      this.removeIntersectionObserver(target);
+      return;
+    }
 
     let event = new CustomEvent<IntersectionObserverEntry>("visible", {
       bubbles: false,
@@ -127,10 +143,12 @@ export class BaseInterpreter {
         this.global[event_name].active++;
       }
     } else {
-      const id = element.getAttribute("data-dioxus-id");
-      if (!this.local[id]) {
-        this.local[id] = {};
+      const real = element as ListenerElement;
+      if (!real.localListeners) {
+        real.localListeners = new Set();
+        this.localCount++;
       }
+      real.localListeners.add(event_name);
       element.addEventListener(event_name, this.handler);
     }
   }
@@ -140,7 +158,9 @@ export class BaseInterpreter {
       this.removeResizeObserver(element);
     } else if (event_name == "visible") {
       this.removeIntersectionObserver(element);
-    } else if (bubbles) {
+    }
+
+    if (bubbles) {
       this.removeBubblingListener(event_name);
     } else {
       this.removeNonBubblingListener(element, event_name);
@@ -159,17 +179,62 @@ export class BaseInterpreter {
   }
 
   removeNonBubblingListener(element: Element, event_name: string) {
-    const id = element.getAttribute("data-dioxus-id");
-    delete this.local[id][event_name];
-    if (Object.keys(this.local[id]).length === 0) {
-      delete this.local[id];
+    const real = element as ListenerElement;
+    if (real.localListeners) {
+      real.localListeners.delete(event_name);
+      if (real.localListeners.size === 0) {
+        delete real.localListeners;
+        this.localCount--;
+      }
     }
     element.removeEventListener(event_name, this.handler);
   }
 
-  removeAllNonBubblingListeners(element: Element) {
+  removeAllNonBubblingListeners(element: ListenerElement) {
+    if (element.localListeners) {
+      for (const event_name of element.localListeners) {
+        if (event_name === "resize") {
+          this.removeResizeObserver(element);
+        } else if (event_name === "visible") {
+          this.removeIntersectionObserver(element);
+        }
+        element.removeEventListener(event_name, this.handler);
+      }
+      delete element.localListeners;
+      this.localCount--;
+    }
     const id = element.getAttribute("data-dioxus-id");
-    delete this.local[id];
+    if (id !== null) {
+      const numId = parseInt(id);
+      if (this.nodes[numId] === element) {
+        delete this.nodes[numId];
+      }
+      element.removeAttribute("data-dioxus-id");
+    }
+    element.listening = 0;
+  }
+
+  cleanupRemovedSubtree(node: Node) {
+    if (!(node instanceof Element)) {
+      return;
+    }
+    const real = node as ListenerElement;
+    if (
+      real.listening ||
+      real.localListeners ||
+      real.hasAttribute("data-dioxus-id")
+    ) {
+      this.removeAllNonBubblingListeners(real);
+    }
+    if (
+      node.childElementCount > 0 &&
+      (this.resizeObserver || this.intersectionObserver || this.localCount > 0)
+    ) {
+      const descendants = node.querySelectorAll("[data-dioxus-id]");
+      for (let i = 0; i < descendants.length; i++) {
+        this.removeAllNonBubblingListeners(descendants[i] as ListenerElement);
+      }
+    }
   }
 
   getNode(id: NodeId): Node {
@@ -259,8 +324,7 @@ export class BaseInterpreter {
     const target = this.stack[targetIdx][0];
     const items = this.stack.splice(targetIdx + 1, many);
     this.stack.pop();
-    const real = target as ListenerElement;
-    if (real.listening) this.removeAllNonBubblingListeners(real);
+    this.cleanupRemovedSubtree(target);
     const parent = target.parentNode as Node;
     const next = target.nextSibling;
     (target as ChildNode).remove();
@@ -288,8 +352,8 @@ export class BaseInterpreter {
   removeTop() {
     const targetEntry = this.stack.pop();
     if (!targetEntry) return;
-    const node = targetEntry[0] as ListenerElement;
-    if (node.listening) this.removeAllNonBubblingListeners(node);
+    const node = targetEntry[0];
+    this.cleanupRemovedSubtree(node);
     (node as ChildNode).remove();
   }
 
