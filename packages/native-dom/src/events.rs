@@ -14,13 +14,14 @@ use dioxus_html::{
     AnimationData, BeforeInputData, CancelData, ClipboardData, CompositionData, DataTransfer,
     DragData, FileData, FocusData, FormData, FormValue, HasAnimationData, HasBeforeInputData,
     HasClipboardData, HasCompositionData, HasDataTransferData, HasDragData, HasFileData,
-    HasFocusData, HasFormData, HasKeyboardData, HasMouseData, HasPointerData, HasResizeData,
-    HasScrollData, HasSelectionData, HasTouchData, HasTouchPointData, HasTransitionData,
-    HasWheelData, HtmlEventConverter, InputType, KeyboardData, LoadData, MediaData, MountedData,
-    MountedError, MountedResult, MouseData, NativeDataTransfer, NativeFileData, PlatformEventData,
-    PointerData, RenderedElementBacking, ResizeData, ResizeResult, ScrollBehavior, ScrollData,
-    ScrollLogicalPosition, ScrollToOptions, SelectionData, SelectionDirection, TextSelection,
-    ToggleData, TouchData, TouchPoint, TransitionData, VisibleData, WheelData,
+    HasFocusData, HasFormData, HasKeyboardData, HasLoadData, HasMouseData, HasPointerData,
+    HasResizeData, HasScrollData, HasSelectionData, HasTouchData, HasTouchPointData,
+    HasTransitionData, HasWheelData, HtmlEventConverter, InputType, KeyboardData, LoadData,
+    MediaData, MountedData, MountedError, MountedResult, MouseData, NativeDataTransfer,
+    NativeFileData, PlatformEventData, PointerData, RenderedElementBacking, ResizeData,
+    ResizeResult, ScrollBehavior, ScrollData, ScrollLogicalPosition, ScrollToOptions,
+    SelectionData, SelectionDirection, TextSelection, ToggleData, TouchData, TouchPoint,
+    TransitionData, VisibleData, WheelData,
     geometry::{
         ClientPoint, ElementPoint, PagePoint, PixelsRect, PixelsSize, PixelsVector2D, ScreenPoint,
         WheelDelta,
@@ -114,8 +115,8 @@ impl HtmlEventConverter for NativeConverter {
         event.downcast::<NativeDragData>().unwrap().clone().into()
     }
 
-    fn convert_load_data(&self, _event: &PlatformEventData) -> LoadData {
-        unimplemented!("todo: convert_load_data in dioxus-native. requires support in blitz")
+    fn convert_load_data(&self, event: &PlatformEventData) -> LoadData {
+        (*event.downcast::<NativeLoadData>().unwrap()).into()
     }
 
     fn convert_media_data(&self, _event: &PlatformEventData) -> MediaData {
@@ -801,17 +802,27 @@ impl HasFocusData for NativeFocusData {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct NativeLoadData;
+
+impl HasLoadData for NativeLoadData {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 #[derive(Clone)]
-pub(crate) struct NativeSelectionData(pub(crate) BlitzSelectEvent);
+pub(crate) struct NativeSelectionData(pub(crate) Option<BlitzSelectEvent>);
 
 impl HasSelectionData for NativeSelectionData {
     fn selection(&self) -> Option<TextSelection> {
-        let direction = match self.0.direction {
+        let event = self.0.as_ref()?;
+        let direction = match event.direction {
             BlitzSelectionDirection::None => SelectionDirection::None,
             BlitzSelectionDirection::Forward => SelectionDirection::Forward,
             BlitzSelectionDirection::Backward => SelectionDirection::Backward,
         };
-        Some(TextSelection::new(self.0.utf16_range.into(), direction))
+        Some(TextSelection::new(event.utf16_range.into(), direction))
     }
 
     fn as_any(&self) -> &dyn Any {

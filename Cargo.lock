@@ -82,7 +82,7 @@ dependencies = [
 [[package]]
 name = "accesskit_xplat"
 version = "0.2.2"
-source = "git+https://github.com/DioxusLabs/blitz?rev=65464e988936bcda2441eec9c28d488c793279eb#65464e988936bcda2441eec9c28d488c793279eb"
+source = "git+https://github.com/DioxusLabs/blitz?rev=898476dd0930980e22c5e3a977a334ffdda2637d#898476dd0930980e22c5e3a977a334ffdda2637d"
 dependencies = [
  "accesskit",
  "accesskit_ios",
@@ -1114,7 +1114,7 @@ dependencies = [
 [[package]]
 name = "blitz-dom"
 version = "0.3.0-beta.7"
-source = "git+https://github.com/DioxusLabs/blitz?rev=65464e988936bcda2441eec9c28d488c793279eb#65464e988936bcda2441eec9c28d488c793279eb"
+source = "git+https://github.com/DioxusLabs/blitz?rev=898476dd0930980e22c5e3a977a334ffdda2637d#898476dd0930980e22c5e3a977a334ffdda2637d"
 dependencies = [
  "accesskit",
  "anyrender",
@@ -1125,7 +1125,7 @@ dependencies = [
  "color",
  "cssparser 0.38.0",
  "cursor-icon",
- "debug_timer 0.1.3 (git+https://github.com/DioxusLabs/blitz?rev=65464e988936bcda2441eec9c28d488c793279eb)",
+ "debug_timer 0.1.3 (git+https://github.com/DioxusLabs/blitz?rev=898476dd0930980e22c5e3a977a334ffdda2637d)",
  "euclid",
  "html-escape",
  "icu_properties",
@@ -1162,7 +1162,7 @@ dependencies = [
 [[package]]
 name = "blitz-html"
 version = "0.3.0-beta.7"
-source = "git+https://github.com/DioxusLabs/blitz?rev=65464e988936bcda2441eec9c28d488c793279eb#65464e988936bcda2441eec9c28d488c793279eb"
+source = "git+https://github.com/DioxusLabs/blitz?rev=898476dd0930980e22c5e3a977a334ffdda2637d#898476dd0930980e22c5e3a977a334ffdda2637d"
 dependencies = [
  "blitz-dom",
  "blitz-traits",
@@ -1174,7 +1174,7 @@ dependencies = [
 [[package]]
 name = "blitz-net"
 version = "0.3.0-beta.7"
-source = "git+https://github.com/DioxusLabs/blitz?rev=65464e988936bcda2441eec9c28d488c793279eb#65464e988936bcda2441eec9c28d488c793279eb"
+source = "git+https://github.com/DioxusLabs/blitz?rev=898476dd0930980e22c5e3a977a334ffdda2637d#898476dd0930980e22c5e3a977a334ffdda2637d"
 dependencies = [
  "blitz-traits",
  "data-url",
@@ -1187,7 +1187,7 @@ dependencies = [
 [[package]]
 name = "blitz-paint"
 version = "0.3.0-beta.7"
-source = "git+https://github.com/DioxusLabs/blitz?rev=65464e988936bcda2441eec9c28d488c793279eb#65464e988936bcda2441eec9c28d488c793279eb"
+source = "git+https://github.com/DioxusLabs/blitz?rev=898476dd0930980e22c5e3a977a334ffdda2637d#898476dd0930980e22c5e3a977a334ffdda2637d"
 dependencies = [
  "anyrender",
  "anyrender_svg",
@@ -1207,7 +1207,7 @@ dependencies = [
 [[package]]
 name = "blitz-shell"
 version = "0.3.0-beta.7"
-source = "git+https://github.com/DioxusLabs/blitz?rev=65464e988936bcda2441eec9c28d488c793279eb#65464e988936bcda2441eec9c28d488c793279eb"
+source = "git+https://github.com/DioxusLabs/blitz?rev=898476dd0930980e22c5e3a977a334ffdda2637d#898476dd0930980e22c5e3a977a334ffdda2637d"
 dependencies = [
  "accesskit",
  "accesskit_xplat",
@@ -1236,7 +1236,7 @@ dependencies = [
 [[package]]
 name = "blitz-traits"
 version = "0.3.0-beta.7"
-source = "git+https://github.com/DioxusLabs/blitz?rev=65464e988936bcda2441eec9c28d488c793279eb#65464e988936bcda2441eec9c28d488c793279eb"
+source = "git+https://github.com/DioxusLabs/blitz?rev=898476dd0930980e22c5e3a977a334ffdda2637d#898476dd0930980e22c5e3a977a334ffdda2637d"
 dependencies = [
  "atomic_refcell",
  "bitflags 2.13.2",
@@ -1253,7 +1253,7 @@ dependencies = [
 [[package]]
 name = "blitz-vibey-cdp-server"
 version = "0.3.0-beta.7"
-source = "git+https://github.com/DioxusLabs/blitz?rev=65464e988936bcda2441eec9c28d488c793279eb#65464e988936bcda2441eec9c28d488c793279eb"
+source = "git+https://github.com/DioxusLabs/blitz?rev=898476dd0930980e22c5e3a977a334ffdda2637d#898476dd0930980e22c5e3a977a334ffdda2637d"
 dependencies = [
  "blitz-chrome-devtools-frontend",
  "blitz-dom",
@@ -2890,7 +2890,7 @@ checksum = "da220af51a1a335e9a930beaaef53d261e41ea9eecfb3d973a3ddae1a7284b9c"
 [[package]]
 name = "debug_timer"
 version = "0.1.3"
-source = "git+https://github.com/DioxusLabs/blitz?rev=65464e988936bcda2441eec9c28d488c793279eb#65464e988936bcda2441eec9c28d488c793279eb"
+source = "git+https://github.com/DioxusLabs/blitz?rev=898476dd0930980e22c5e3a977a334ffdda2637d#898476dd0930980e22c5e3a977a334ffdda2637d"
 
 [[package]]
 name = "debugid"
@@ -10565,7 +10565,7 @@ dependencies = [
 [[package]]
 name = "parley_web"
 version = "0.1.0"
-source = "git+https://github.com/DioxusLabs/blitz?rev=65464e988936bcda2441eec9c28d488c793279eb#65464e988936bcda2441eec9c28d488c793279eb"
+source = "git+https://github.com/DioxusLabs/blitz?rev=898476dd0930980e22c5e3a977a334ffdda2637d#898476dd0930980e22c5e3a977a334ffdda2637d"
 dependencies = [
  "icu_casemap",
  "icu_locale_core",
@@ -13667,7 +13667,7 @@ dependencies = [
 [[package]]
 name = "stylo_taffy"
 version = "0.3.0-beta.7"
-source = "git+https://github.com/DioxusLabs/blitz?rev=65464e988936bcda2441eec9c28d488c793279eb#65464e988936bcda2441eec9c28d488c793279eb"
+source = "git+https://github.com/DioxusLabs/blitz?rev=898476dd0930980e22c5e3a977a334ffdda2637d#898476dd0930980e22c5e3a977a334ffdda2637d"
 dependencies = [
  "bitflags 2.13.2",
  "stylo",
@@ -13894,8 +13894,9 @@ dependencies = [
 
 [[package]]
 name = "taffy"
-version = "0.16.1"
-source = "git+https://github.com/DioxusLabs/taffy?rev=1a67557fec24f83768ec10c4e010f8e4412c778f#1a67557fec24f83768ec10c4e010f8e4412c778f"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53d148f24fdaab91dc43a46c92c0f7e5723ed36d5a6b1f3c7bda93203420a574"
 dependencies = [
  "serde",
  "slotmap",

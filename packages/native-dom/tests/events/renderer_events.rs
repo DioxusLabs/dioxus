@@ -1,8 +1,8 @@
 use super::{component, config, node};
 use blitz_dom::{Document, NodeId};
 use blitz_traits::events::{
-    BlitzAnimationEvent, BlitzSubmitEvent, BlitzTransitionEvent, DomEvent, DomEventData,
-    EventDispatchSource, MouseEventButton,
+    BlitzAnimationEvent, BlitzSelectEvent, BlitzSelectionDirection, BlitzSubmitEvent,
+    BlitzTransitionEvent, DomEvent, DomEventData, EventDispatchSource, MouseEventButton,
 };
 use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
 use blitz_traits::time::Timestamp;
@@ -116,6 +116,90 @@ fn dioxus_receives_auxclick_and_css_event_data() {
             r#"{button:?} Some(("fade", "::before", 0.5)) TransitionData {{ property_name: "opacity", pseudo_element: "", elapsed_time: 1.0 }}"#
         )
     );
+}
+
+#[test]
+fn dioxus_receives_selection_data_only_for_text_controls() {
+    fn app() -> Element {
+        let mut events = use_signal(Vec::<String>::new);
+        rsx! {
+            input {
+                id: "input",
+                value: "a🦀b",
+                onselect: move |event| {
+                    let selection = event.selection().unwrap();
+                    events.push(format!("{:?} {:?}", selection.range(), selection.direction()));
+                },
+                onselectionchange: move |event| {
+                    assert!(event.selection().unwrap().range().is_empty());
+                    events.push("caret".into());
+                },
+            }
+            div {
+                id: "other",
+                onselectionchange: move |event| {
+                    assert!(event.selection().is_none());
+                    events.push("no text control".into());
+                },
+            }
+            output { id: "events", {events().join(", ")} }
+        }
+    }
+
+    let mut doc = component(app);
+    let input = node(&doc.inner(), "#input");
+    let other = node(&doc.inner(), "#other");
+    queue_event(
+        &mut doc,
+        input,
+        DomEventData::Select(BlitzSelectEvent {
+            utf8_range: (1..5).into(),
+            utf16_range: (1..3).into(),
+            direction: BlitzSelectionDirection::Backward,
+        }),
+    );
+    queue_event(&mut doc, input, DomEventData::SelectionChange);
+    queue_event(&mut doc, other, DomEventData::SelectionChange);
+    doc.poll(None);
+
+    let base = doc.inner();
+    let seen = base
+        .get_node(node(&base, "#events"))
+        .unwrap()
+        .text_content();
+    assert_eq!(seen, "1..3 Backward, caret, no text control");
+}
+
+#[test]
+fn dioxus_dispatches_distinct_non_bubbling_load_and_error_events() {
+    fn app() -> Element {
+        let mut events = use_signal(Vec::<&'static str>::new);
+        rsx! {
+            div {
+                onload: move |_| events.push("parent load"),
+                onerror: move |_| events.push("parent error"),
+                img {
+                    id: "image",
+                    onload: move |_| events.push("load"),
+                    onerror: move |_| events.push("error"),
+                }
+            }
+            output { id: "events", {events().join(", ")} }
+        }
+    }
+
+    let mut doc = component(app);
+    let target = node(&doc.inner(), "#image");
+    queue_event(&mut doc, target, DomEventData::Load);
+    queue_event(&mut doc, target, DomEventData::Error);
+    doc.poll(None);
+
+    let base = doc.inner();
+    let seen = base
+        .get_node(node(&base, "#events"))
+        .unwrap()
+        .text_content();
+    assert_eq!(seen, "load, error");
 }
 
 #[derive(Default)]

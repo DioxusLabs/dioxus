@@ -3,8 +3,9 @@ use crate::NodeId;
 use crate::events::{
     AnimationWaiters, BlitzKeyboardData, NativeAnimationData, NativeBeforeInputData,
     NativeClipboardData, NativeCompositionData, NativeConverter, NativeDragData, NativeFocusData,
-    NativeFormData, NativePointerData, NativeResizeData, NativeScrollData, NativeSelectionData,
-    NativeTouchData, NativeTransitionData, NativeWheelData, NodeHandle, poll_animation_waiters,
+    NativeFormData, NativeLoadData, NativePointerData, NativeResizeData, NativeScrollData,
+    NativeSelectionData, NativeTouchData, NativeTransitionData, NativeWheelData, NodeHandle,
+    poll_animation_waiters,
 };
 use crate::mutation_writer::DioxusState;
 use crate::qual_name;
@@ -382,7 +383,10 @@ impl EventHandler for DioxusEventHandler<'_> {
             }
             DomEventData::Wheel(wevent) => Some(wrap_event_data(NativeWheelData(wevent.clone()))),
             DomEventData::Resize(revent) => Some(wrap_event_data(NativeResizeData(*revent))),
-            DomEventData::ViewportResize(_) => None,
+            DomEventData::SelectStart
+            | DomEventData::WindowResize(_)
+            | DomEventData::WindowFocus
+            | DomEventData::WindowBlur => None,
 
             DomEventData::Focus(_) => Some(wrap_event_data(NativeFocusData)),
             DomEventData::Blur(_) => Some(wrap_event_data(NativeFocusData)),
@@ -416,7 +420,18 @@ impl EventHandler for DioxusEventHandler<'_> {
                 }))
             }
 
-            DomEventData::Select(data) => Some(wrap_event_data(NativeSelectionData(data.clone()))),
+            DomEventData::Select(data) => {
+                Some(wrap_event_data(NativeSelectionData(Some(data.clone()))))
+            }
+            DomEventData::SelectionChange => {
+                let selection = doc
+                    .inner()
+                    .get_node(event.target)
+                    .and_then(|node| node.element_data())
+                    .and_then(|el| el.text_input_data())
+                    .map(|input| input.selection_data());
+                Some(wrap_event_data(NativeSelectionData(selection)))
+            }
 
             DomEventData::Submit(_) | DomEventData::Reset(_) => {
                 let submitter = match &event.data {
@@ -462,6 +477,7 @@ impl EventHandler for DioxusEventHandler<'_> {
                     event: event.clone(),
                 }))
             }
+            DomEventData::Load | DomEventData::Error => Some(wrap_event_data(NativeLoadData)),
         };
 
         let Some(event_data) = event_data else {
