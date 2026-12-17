@@ -577,7 +577,9 @@ fn test_input_serialization() -> Element {
                 .await
                 .unwrap();
                 assert_eq!(invalid, 0);
-                assert_eq!(formdata, [1, 1]);
+                // Constructing FormData still fires a spurious formdata event. Allow zero
+                // if we remove that side effect, but catch duplicate serialization today.
+                assert!(formdata.iter().all(|&count| count <= 1), "{formdata:?}");
                 assert_eq!(validity, [false, true]);
                 assert_eq!(&*values.peek(), &["a", "true"]);
                 RECEIVED_EVENTS.with_mut(|x| *x += 1);
@@ -597,8 +599,13 @@ fn test_form_submit() -> Element {
         r#"new Event("submit", { bubbles: true, cancelable: true, composed: true })"#,
         r#"element.submit();"#,
     );
+    utils::mock_event(
+        "form-submitter",
+        r#"new Event("reset", { bubbles: true, cancelable: true })"#,
+    );
 
     let set_values = move |ev: FormEvent| {
+        assert_eq!(ev.get_first("closest").unwrap(), "shadowed");
         values.set(ev.values());
         values.with_mut(|x| {
             assert_eq!(x.iter().find(|f| f.0 == "username").unwrap().1, "goodbye");
@@ -612,7 +619,8 @@ fn test_form_submit() -> Element {
     rsx! {
         div {
             h1 { "Form" }
-            form { id: "form-submitter", onsubmit: set_values,
+            form { id: "form-submitter", onsubmit: set_values, onreset: set_values,
+                input { r#type: "hidden", name: "closest", value: "shadowed" }
                 input {
                     r#type: "text",
                     name: "username",

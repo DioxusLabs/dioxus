@@ -495,13 +495,17 @@ export type SerializedFileData = {
 };
 
 export function extractSerializedFormValues(event: Event, target: HTMLElement): SerializedFormData {
-  const form = target.closest("form");
-  return form && includesFormValues(event) ? retrieveFormValues(form) : { values: [] };
+  // On submit and reset the form itself can have a control named "closest".
+  const form = Element.prototype.closest.call(target, "form");
+  return form instanceof HTMLFormElement && includesFormValues(event)
+    ? retrieveFormValues(form)
+    : { values: [] };
 }
 
 // todo: maybe encode spaces or something?
 // We encode select multiple as a comma separated list which breaks... when there's commas in the values
 function retrieveFormValues(form: HTMLFormElement): SerializedFormData {
+  // Known side effect: constructing FormData also fires "formdata" outside submission.
   const formData = new FormData(form);
   const contents: SerializedFormObject[] = [];
 
