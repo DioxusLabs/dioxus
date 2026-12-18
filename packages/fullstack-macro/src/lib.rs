@@ -288,12 +288,24 @@ fn route_impl_with_route(
         .map(|param| &param.binding);
 
     let path_param_args = route.path_params.iter().map(|(_slash, param)| match param {
-        PathParam::Capture(_lit, _brace_1, ident, _ty, _brace_2) => {
-            Some(quote! { #ident = #ident, })
-        }
-        PathParam::WildCard(_lit, _brace_1, _star, ident, _ty, _brace_2) => {
-            Some(quote! { #ident = #ident, })
-        }
+        PathParam::Capture(_lit, _brace_1, ident, _ty, _brace_2) => Some(quote! {
+            #ident = {
+                #[allow(clippy::needless_borrow)]
+                {
+                    use dioxus_fullstack::EncodePathParam as _;
+                    (&&&dioxus_fullstack::PathParamEncoder(&#ident)).encode_path_segment()
+                }
+            },
+        }),
+        PathParam::WildCard(_lit, _brace_1, _star, ident, _ty, _brace_2) => Some(quote! {
+            #ident = {
+                #[allow(clippy::needless_borrow)]
+                {
+                    use dioxus_fullstack::EncodePathParam as _;
+                    (&&&dioxus_fullstack::PathParamEncoder(&#ident)).encode_wildcard_path()
+                }
+            },
+        }),
         PathParam::Static(_lit) => None,
     });
 
