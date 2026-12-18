@@ -64,6 +64,7 @@ pub enum IpcMethod<'a> {
     Query,
     BrowserOpen,
     Initialize,
+    GlobalEvent,
     Other(&'a str),
 }
 
@@ -74,6 +75,7 @@ impl IpcMessage {
             "query" => IpcMethod::Query,
             "browser_open" => IpcMethod::BrowserOpen,
             "initialize" => IpcMethod::Initialize,
+            "global_event" => IpcMethod::GlobalEvent,
             _ => IpcMethod::Other(&self.method),
         }
     }

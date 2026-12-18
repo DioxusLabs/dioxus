@@ -23,7 +23,8 @@ export class NativeInterpreter extends JSChannel_ {
   edits: WebSocket;
   baseUri: string;
   eventsPath: string;
-  private globalEventListeners = new Map<number, () => void>();
+  private globalEventListeners = new Map<number, GlobalEventGroup>();
+  private globalEventGroups = new Map<string, GlobalEventGroup>();
   private cancelledClicks = new WeakSet<Event>();
   private fileSelectionData = new WeakMap<Event, SerializedEvent>();
   headless: boolean;
@@ -341,41 +342,66 @@ export class NativeInterpreter extends JSChannel_ {
   }
 
   // Flags are a bitset: 1 = window (else document), 2 = capture, 4 = passive.
+  //
+  // Listeners with the same target, name and flags share one DOM listener, so an event is
+  // serialized and sent once for all of them. Passive listeners cannot cancel the event, so
+  // theirs is posted without waiting for the handlers to run.
   addGlobalEventListener(id: number, name: string, flags: number) {
-    const onWindow = (flags & 1) !== 0;
-    const capture = (flags & 2) !== 0;
-    const passive = (flags & 4) !== 0;
-    const target: EventTarget = onWindow ? window : document;
-    const windowResize = onWindow && name === "resize";
-    const callback = (event: Event) => {
-      let data: SerializedEvent;
-      if (windowResize) {
-        if (event.target !== window) return;
-        data = { width: window.innerWidth, height: window.innerHeight };
-      } else if (name === "click") {
-        if (!(event instanceof MouseEvent)) return;
-        data = serializeMouseEvent(event);
-      } else {
-        data = this.fileSelectionData.get(event) ?? serializeEvent(event, event.target ?? target);
-      }
-      const result = handleVirtualdomEventSync(`${this.baseUri}/__global_events`, JSON.stringify({
-        id,
-        data,
-        bubbles: event.bubbles,
-      }));
-      if (result.preventDefault && event.cancelable && !passive) {
-        if (name === "click") this.cancelledClicks.add(event);
-        event.preventDefault();
-      }
-    };
     this.removeGlobalEventListener(id);
-    target.addEventListener(name, callback, { capture, passive });
-    this.globalEventListeners.set(id, () => target.removeEventListener(name, callback, capture));
+    const key = `${flags}:${name}`;
+    let group = this.globalEventGroups.get(key);
+    if (!group) {
+      const onWindow = (flags & 1) !== 0;
+      const capture = (flags & 2) !== 0;
+      const passive = (flags & 4) !== 0;
+      const target: EventTarget = onWindow ? window : document;
+      const windowResize = onWindow && name === "resize";
+      const ids = new Set<number>();
+      const callback = (event: Event) => {
+        let data: SerializedEvent;
+        if (windowResize) {
+          if (event.target !== window) return;
+          data = { width: window.innerWidth, height: window.innerHeight };
+        } else if (name === "click") {
+          if (!(event instanceof MouseEvent)) return;
+          data = serializeMouseEvent(event);
+        } else {
+          data = this.fileSelectionData.get(event) ?? serializeEvent(event, event.target ?? target);
+        }
+        const message = { ids: [...ids], data, bubbles: event.bubbles };
+        if (passive) {
+          this.sendIpcMessage("global_event", message);
+          return;
+        }
+        const result = handleVirtualdomEventSync(
+          `${this.baseUri}/__global_events`,
+          JSON.stringify(message)
+        );
+        if (result.preventDefault && event.cancelable) {
+          if (name === "click") this.cancelledClicks.add(event);
+          event.preventDefault();
+        }
+      };
+      target.addEventListener(name, callback, { capture, passive });
+      group = {
+        ids,
+        detach: () => {
+          target.removeEventListener(name, callback, capture);
+          this.globalEventGroups.delete(key);
+        },
+      };
+      this.globalEventGroups.set(key, group);
+    }
+    group.ids.add(id);
+    this.globalEventListeners.set(id, group);
   }
 
   removeGlobalEventListener(id: number) {
-    this.globalEventListeners.get(id)?.();
+    const group = this.globalEventListeners.get(id);
+    if (!group) return;
     this.globalEventListeners.delete(id);
+    group.ids.delete(id);
+    if (group.ids.size === 0) group.detach();
   }
 
   handleEvent(event: Event, name: string, bubbles: boolean) {
@@ -586,6 +612,12 @@ export class NativeInterpreter extends JSChannel_ {
     this.ipc.postMessage(message);
   }
 }
+
+// The listeners sharing one DOM listener on the window or the document.
+type GlobalEventGroup = {
+  ids: Set<number>;
+  detach: () => void;
+};
 
 type EventSyncResult = {
   preventDefault: boolean;

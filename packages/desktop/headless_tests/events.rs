@@ -44,6 +44,7 @@ fn app() -> Element {
             test_key_press_div {}
             test_global_keydown {}
             test_global_click_and_resize {}
+            test_global_passive_wheel {}
             test_focus_in_div {}
             test_focus_out_div {}
             test_form_input {}
@@ -299,6 +300,66 @@ fn test_global_click_and_resize() -> Element {
             oninput: move |event| record_selection(file_events, "element input", event),
             onchange: move |event| record_selection(file_events, "element change", event),
         }
+    }
+}
+
+// Passive listeners cannot cancel the event, so the webview must not block on them, and one
+// message carries the event to all of them.
+fn test_global_passive_wheel() -> Element {
+    const EVENTS: usize = 5;
+    use_hook(|| utils::EXPECTED_EVENTS.with_mut(|x| *x += 1));
+    let mut mounted = use_signal(|| false);
+    let mut first = use_signal(|| 0);
+    let mut second = use_signal(|| 0);
+    let mut done = use_signal(|| false);
+    use_window_listener!(wheel, move |_| first += 1, passive: true);
+    use_window_listener!(wheel, move |_| second += 1, passive: true);
+    use_effect(move || {
+        if mounted() {
+            spawn(async move {
+                let (sync_requests, posted): (usize, usize) = document::eval(&format!(
+                    r#"
+                        while ((window.interpreter.globalEventGroups.get("5:wheel")?.ids.size ?? 0) < 2) {{
+                            await new Promise((resolve) => setTimeout(resolve, 10));
+                        }}
+                        let syncRequests = 0;
+                        let posted = 0;
+                        const open = XMLHttpRequest.prototype.open;
+                        XMLHttpRequest.prototype.open = function (...args) {{
+                            syncRequests += 1;
+                            return open.apply(this, args);
+                        }};
+                        const ipc = window.interpreter.ipc;
+                        window.interpreter.ipc = {{
+                            postMessage(message) {{
+                                if (JSON.parse(message).method === "global_event") posted += 1;
+                                ipc.postMessage(message);
+                            }},
+                        }};
+                        for (let i = 0; i < {EVENTS}; i++) {{
+                            window.dispatchEvent(new WheelEvent("wheel", {{ deltaY: 1 }}));
+                        }}
+                        XMLHttpRequest.prototype.open = open;
+                        window.interpreter.ipc = ipc;
+                        return [syncRequests, posted];
+                    "#
+                ))
+                .join()
+                .await
+                .unwrap();
+                assert_eq!(sync_requests, 0, "passive listeners blocked the webview");
+                assert_eq!(posted, EVENTS, "passive listeners did not share a message");
+            });
+        }
+    });
+    use_effect(move || {
+        if first() == EVENTS && second() == EVENTS && !done() {
+            done.set(true);
+            RECEIVED_EVENTS.with_mut(|x| *x += 1);
+        }
+    });
+    rsx! {
+        div { onmounted: move |_| mounted.set(true) }
     }
 }
 

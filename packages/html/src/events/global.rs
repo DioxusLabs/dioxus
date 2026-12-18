@@ -90,8 +90,10 @@ pub struct GlobalEventResult {
     pub prevent_default: bool,
 }
 
-/// The callback a renderer invokes, synchronously, each time a registered window or
-/// document event fires.
+/// The callback a renderer invokes each time a registered window or document event fires.
+///
+/// A renderer must call it before the event's default action when the listener is not passive.
+/// It may call a passive listener's callback later, since that result cannot cancel the event.
 pub type GlobalEventCallback = Rc<dyn Fn(GlobalEventInput) -> GlobalEventResult>;
 
 /// An event name paired with its payload type and the target it is listened for on.
