@@ -303,3 +303,126 @@ fn child_owned_signal_prop_updates_before_new_owner_drops() {
         *slot.borrow_mut() = None;
     });
 }
+
+#[test]
+fn read_signal_prop_does_not_dirty_parent_when_value_is_not_partialeq() {
+    thread_local! {
+        static ITEMS: RefCell<Option<Signal<Vec<NonEq>>>> = const { RefCell::new(None) };
+    }
+    static PARENT_RENDERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static CHILD_RENDERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    struct NonEq(#[allow(dead_code)] u32);
+
+    fn app() -> Element {
+        let mut items = use_signal(|| vec![NonEq(1)]);
+        use_hook(|| {
+            ITEMS.with(|slot| {
+                *slot.borrow_mut() = Some(items);
+            });
+        });
+
+        let renders = PARENT_RENDERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+
+        rsx! {
+            // If the props memoization regression reappears, each parent render passes a
+            // freshly boxed read signal and marks the parent dirty again. Stop rendering
+            // the child after a bounded number of renders so this regression test fails
+            // instead of hanging inside render_immediate.
+            if renders > 8 {
+                div { "too many renders" }
+            } else if !items.read().is_empty() {
+                Child { items }
+            }
+            button {
+                onclick: move |_| items.write().push(NonEq(2)),
+                "Add item"
+            }
+        }
+    }
+
+    #[component]
+    fn Child(items: ReadSignal<Vec<NonEq>>) -> Element {
+        CHILD_RENDERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        rsx! { div { "Items: {items.read().len()}" } }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    dom.rebuild_in_place();
+    PARENT_RENDERS.store(0, std::sync::atomic::Ordering::Relaxed);
+    CHILD_RENDERS.store(0, std::sync::atomic::Ordering::Relaxed);
+
+    let mut items = ITEMS.with(|slot| slot.borrow().expect("items signal captured"));
+    items.write().push(NonEq(2));
+    dom.render_immediate(&mut NoOpMutations);
+
+    assert_eq!(
+        PARENT_RENDERS.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "one signal write should only render the parent once"
+    );
+    assert_eq!(
+        CHILD_RENDERS.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "the child should still rerender once through its own subscription"
+    );
+
+    ITEMS.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
+}
+
+#[test]
+fn read_signal_prop_does_not_dirty_parent_when_value_is_nan() {
+    thread_local! {
+        static VALUE: RefCell<Option<Signal<f64>>> = const { RefCell::new(None) };
+    }
+    static PARENT_RENDERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    fn app() -> Element {
+        let mut value = use_signal(|| f64::NAN);
+        use_hook(|| {
+            VALUE.with(|slot| {
+                *slot.borrow_mut() = Some(value);
+            });
+        });
+
+        let renders = PARENT_RENDERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+
+        rsx! {
+            div { "Parent value is NaN: {value.read().is_nan()}" }
+            if renders > 8 {
+                div { "too many renders" }
+            } else {
+                Child { value }
+            }
+            button {
+                onclick: move |_| value.set(f64::NAN),
+                "Set NaN"
+            }
+        }
+    }
+
+    #[component]
+    fn Child(value: ReadSignal<f64>) -> Element {
+        rsx! { div { "Value: {value.read()}" } }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    dom.rebuild_in_place();
+    PARENT_RENDERS.store(0, std::sync::atomic::Ordering::Relaxed);
+
+    let mut value = VALUE.with(|slot| slot.borrow().expect("value signal captured"));
+    value.set(f64::NAN);
+    dom.render_immediate(&mut NoOpMutations);
+
+    assert_eq!(
+        PARENT_RENDERS.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "one NaN signal write should only render the parent once"
+    );
+
+    VALUE.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
+}
