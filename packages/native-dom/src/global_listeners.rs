@@ -2,21 +2,39 @@
 
 use blitz_traits::events::DomEventKind;
 use dioxus_html::{
-    EventTargetKind, GlobalEventCallback, GlobalListenerOptions, GlobalListenerRegistration,
-    GlobalListeners,
+    GlobalEventCallback, GlobalListenerOptions, GlobalListenerRegistration, GlobalListeners,
 };
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
     str::FromStr,
 };
 
 pub(crate) struct GlobalListener {
     id: u64,
-    kind: DomEventKind,
-    pub(crate) target: EventTargetKind,
     pub(crate) options: GlobalListenerOptions,
     pub(crate) callback: GlobalEventCallback,
+}
+
+/// The listeners of one target for one event kind, in registration order.
+///
+/// Shared so that dispatch can hold the list while a callback adds or removes listeners.
+pub(crate) type ListenerList = Rc<Vec<Rc<GlobalListener>>>;
+
+/// The listeners of one target, keyed by the discriminant of their event kind.
+type TargetListeners = RefCell<HashMap<u8, ListenerList>>;
+
+/// The window and document listeners of one event kind.
+pub(crate) struct EventListeners {
+    pub(crate) window: Option<ListenerList>,
+    pub(crate) document: Option<ListenerList>,
+}
+
+impl EventListeners {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.window.is_none() && self.document.is_none()
+    }
 }
 
 /// The window and document listeners of one [`DioxusDocument`](crate::DioxusDocument).
@@ -26,48 +44,55 @@ pub(crate) struct GlobalListener {
 #[derive(Default)]
 pub(crate) struct NativeGlobalListeners {
     next_id: Cell<u64>,
-    listeners: RefCell<Vec<Rc<GlobalListener>>>,
+    window: TargetListeners,
+    document: TargetListeners,
 }
 
 impl NativeGlobalListeners {
-    /// The listeners for an event kind, in registration order.
-    pub(crate) fn listeners_for(&self, kind_discriminant: u8) -> Vec<Rc<GlobalListener>> {
-        self.listeners
-            .borrow()
-            .iter()
-            .filter(|listener| listener.kind.discriminant() == kind_discriminant)
-            .cloned()
-            .collect()
+    /// The listeners for an event kind.
+    pub(crate) fn listeners_for(&self, kind_discriminant: u8) -> EventListeners {
+        EventListeners {
+            window: self.window.borrow().get(&kind_discriminant).cloned(),
+            document: self.document.borrow().get(&kind_discriminant).cloned(),
+        }
     }
 
     fn add(
         self: &Rc<Self>,
-        target: EventTargetKind,
-        name: &'static str,
+        target: fn(&Self) -> &TargetListeners,
+        kind: DomEventKind,
         options: &GlobalListenerOptions,
         callback: GlobalEventCallback,
-    ) -> Option<GlobalListenerRegistration> {
-        // TODO: window `resize` needs a viewport resize event from blitz. `DomEventKind::Resize`
-        // is the element resize observer's event.
-        let kind = DomEventKind::from_str(name)
-            .ok()
-            .filter(|kind| *kind != DomEventKind::Resize)?;
+    ) -> GlobalListenerRegistration {
+        let kind = kind.discriminant();
         let id = self.next_id.replace(self.next_id.get() + 1);
-        self.listeners.borrow_mut().push(Rc::new(GlobalListener {
+        let listener = Rc::new(GlobalListener {
             id,
-            kind,
-            target,
             options: *options,
             callback,
-        }));
+        });
+        Rc::make_mut(target(self).borrow_mut().entry(kind).or_default()).push(listener);
         let this = Rc::downgrade(self);
-        Some(GlobalListenerRegistration::new(move || {
-            if let Some(this) = this.upgrade() {
-                this.listeners
-                    .borrow_mut()
-                    .retain(|listener| listener.id != id);
+        GlobalListenerRegistration::new(move || {
+            let Some(this) = this.upgrade() else { return };
+            let mut listeners = target(&this).borrow_mut();
+            if let Some(list) = listeners.get_mut(&kind) {
+                Rc::make_mut(list).retain(|listener| listener.id != id);
+                if list.is_empty() {
+                    listeners.remove(&kind);
+                }
             }
-        }))
+        })
+    }
+}
+
+/// The Blitz event a global listener for `name` listens to.
+fn event_kind(name: &str) -> Option<DomEventKind> {
+    // TODO: window `resize` needs a viewport resize event from blitz. Blitz's `resize` is the
+    // element resize observer's event.
+    match name {
+        "resize" => None,
+        _ => DomEventKind::from_str(name).ok(),
     }
 }
 
@@ -81,7 +106,8 @@ impl GlobalListeners for GlobalListenersContext {
         options: &GlobalListenerOptions,
         callback: GlobalEventCallback,
     ) -> Option<GlobalListenerRegistration> {
-        self.0.add(EventTargetKind::Window, name, options, callback)
+        let kind = event_kind(name)?;
+        Some(self.0.add(|this| &this.window, kind, options, callback))
     }
 
     fn add_document_listener(
@@ -90,7 +116,7 @@ impl GlobalListeners for GlobalListenersContext {
         options: &GlobalListenerOptions,
         callback: GlobalEventCallback,
     ) -> Option<GlobalListenerRegistration> {
-        self.0
-            .add(EventTargetKind::Document, name, options, callback)
+        let kind = event_kind(name)?;
+        Some(self.0.add(|this| &this.document, kind, options, callback))
     }
 }

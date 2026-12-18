@@ -6,7 +6,7 @@ use crate::events::{
     NativeLoadData, NativePointerData, NativeResizeData, NativeScrollData, NativeSelectionData,
     NativeTouchData, NativeTransitionData, NativeWheelData, NodeHandle,
 };
-use crate::global_listeners::{GlobalListener, GlobalListenersContext, NativeGlobalListeners};
+use crate::global_listeners::{EventListeners, GlobalListenersContext, NativeGlobalListeners};
 use crate::mutation_writer::DioxusState;
 use crate::qual_name;
 use blitz_dom::{
@@ -16,8 +16,7 @@ use blitz_dom::{
 use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
 use blitz_traits::net::{Entry, EntryValue};
 use dioxus_html::{
-    EventTargetKind, FormValue, GlobalEventInput, GlobalListeners, PlatformEventData,
-    set_event_converter,
+    FormValue, GlobalEventInput, GlobalListeners, PlatformEventData, set_event_converter,
 };
 use dioxus_vdom::{ElementId, Event, VirtualDom};
 use futures_util::task::noop_waker;
@@ -311,7 +310,7 @@ pub struct DioxusEventHandler<'v> {
 
 /// Run the window and document listeners of one phase of an event.
 fn run_global_listeners(
-    listeners: &[Rc<GlobalListener>],
+    listeners: &EventListeners,
     capture: bool,
     payload: &Rc<dyn Any>,
     bubbles: bool,
@@ -319,21 +318,19 @@ fn run_global_listeners(
 ) {
     // The window comes first on the way down and last on the way back up.
     let targets = match capture {
-        true => [EventTargetKind::Window, EventTargetKind::Document],
-        false => [EventTargetKind::Document, EventTargetKind::Window],
+        true => [&listeners.window, &listeners.document],
+        false => [&listeners.document, &listeners.window],
     };
-    for target in targets {
-        for listener in listeners {
-            if listener.target != target || listener.options.capture != capture {
-                continue;
-            }
-            let result = (listener.callback)(GlobalEventInput {
-                payload: payload.clone(),
-                bubbles,
-            });
-            if result.prevent_default && !listener.options.passive {
-                event_state.prevent_default();
-            }
+    for listener in targets.into_iter().flatten().flat_map(|list| list.iter()) {
+        if listener.options.capture != capture {
+            continue;
+        }
+        let result = (listener.callback)(GlobalEventInput {
+            payload: payload.clone(),
+            bubbles,
+        });
+        if result.prevent_default && !listener.options.passive {
+            event_state.prevent_default();
         }
     }
 }
