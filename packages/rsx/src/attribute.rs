@@ -47,6 +47,9 @@ pub struct Attribute {
     /// IE `class="my-class"` or `onclick: move |_| println!("clicked")`
     pub value: AttributeValue,
 
+    /// Listener modifiers before the handler expression.
+    pub modifiers: EventModifiers,
+
     /// The comma that separates this attribute from the next one
     /// Used for more accurate completions
     pub comma: Option<Token![,]>,
@@ -54,6 +57,52 @@ pub struct Attribute {
     /// The element name of this attribute if it is bound to an element.
     /// When parsed for components or freestanding, this will be None
     pub el_name: Option<ElementName>,
+}
+
+#[derive(PartialEq, Eq, Clone, Debug, Default, Hash)]
+pub struct EventModifiers {
+    pub passive: Option<Ident>,
+    pub capture: Option<Ident>,
+}
+
+impl EventModifiers {
+    pub fn is_empty(&self) -> bool {
+        self.passive.is_none() && self.capture.is_none()
+    }
+
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let mut modifiers = Self::default();
+        while input.peek(Ident) {
+            let next = input.fork();
+            let ident: Ident = next.parse()?;
+            let slot = if ident == "passive" {
+                &mut modifiers.passive
+            } else if ident == "capture" {
+                &mut modifiers.capture
+            } else {
+                break;
+            };
+
+            if slot.is_some() {
+                return Err(syn::Error::new(
+                    ident.span(),
+                    format!("duplicate listener modifier `{ident}`"),
+                ));
+            }
+
+            if !((next.peek(Token![|]) && next.fork().parse::<PartialClosure>().is_ok())
+                || next.peek(Token![move])
+                || next.peek(Token![async])
+                || next.peek(syn::token::Brace)
+                || next.peek(Ident))
+            {
+                break;
+            }
+
+            *slot = Some(input.parse()?);
+        }
+        Ok(modifiers)
+    }
 }
 
 impl Parse for Attribute {
@@ -67,6 +116,7 @@ impl Parse for Attribute {
                 name: AttributeName::BuiltIn(ident.clone()),
                 colon: None,
                 value: AttributeValue::Shorthand(ident),
+                modifiers: EventModifiers::default(),
                 comma,
                 el_name: None,
             });
@@ -80,6 +130,11 @@ impl Parse for Attribute {
 
         // Ensure there's a colon
         let colon = Some(content.parse::<Token![:]>()?);
+        let modifiers = if name.is_likely_event() {
+            EventModifiers::parse(content)?
+        } else {
+            EventModifiers::default()
+        };
 
         // todo: make this cleaner please
         // if statements in attributes get automatic closing in some cases
@@ -91,6 +146,7 @@ impl Parse for Attribute {
         let attr = Attribute {
             name,
             value,
+            modifiers,
             colon,
             comma,
             el_name: None,
@@ -107,6 +163,7 @@ impl Attribute {
             name,
             colon: Default::default(),
             value,
+            modifiers: EventModifiers::default(),
             comma: Default::default(),
             el_name: None,
         }
@@ -194,10 +251,10 @@ impl Attribute {
                     };
                     match &self.name {
                         AttributeName::BuiltIn(name) => {
-                            let method = event_handler_method(name, &self.value);
+                            let (method, options) = self.event_handler_call(name);
                             quote_spanned! { span =>
                                 ::std::vec::Vec::<dioxus_vdom::Attribute>::new()
-                                    .#method(#tokens)
+                                    .#method(#options #tokens)
                                     .into_boxed_slice()
                             }
                         }
@@ -215,6 +272,9 @@ impl Attribute {
     }
 
     pub fn can_be_shorthand(&self) -> bool {
+        if !self.modifiers.is_empty() {
+            return false;
+        }
         // If it's a shorthand...
         if matches!(self.value, AttributeValue::Shorthand(_)) {
             return true;
@@ -230,6 +290,26 @@ impl Attribute {
         }
 
         false
+    }
+}
+
+impl Attribute {
+    pub(crate) fn event_handler_call(&self, method: &Ident) -> (Ident, Option<TokenStream2>) {
+        if self.modifiers.is_empty() {
+            return (event_handler_method(method, &self.value), None);
+        }
+
+        let suffix = if self.value.is_inline_event_closure() {
+            "with_explicit_closure_and_options"
+        } else {
+            "with_options"
+        };
+        let passive = self.modifiers.passive.is_some();
+        let capture = self.modifiers.capture.is_some();
+        (
+            format_ident!("{method}_{suffix}", span = method.span()),
+            Some(quote! { dioxus_vdom::ListenerOptions { passive: #passive, capture: #capture }, }),
+        )
     }
 }
 
@@ -699,6 +779,44 @@ mod tests {
     use super::*;
     use quote::quote;
     use syn::parse2;
+
+    #[test]
+    fn event_listener_modifiers() {
+        for (tokens, passive, capture) in [
+            (quote!(onwheel: passive |e| {}), true, false),
+            (quote!(onwheel: capture |e| {}), false, true),
+            (quote!(onwheel: passive capture move |e| {}), true, true),
+            (
+                quote!(onwheel: capture passive async move |e| {}),
+                true,
+                true,
+            ),
+            (quote!(onwheel: passive handle_wheel), true, false),
+            (quote!(onwheel: capture { handle_wheel }), false, true),
+            (quote!(onwheel: passive), false, false),
+            (quote!(onwheel: passive,), false, false),
+            (quote!(onwheel: passive()), false, false),
+            (quote!(onwheel: passive::callback), false, false),
+            (quote!(onwheel: passive.callback), false, false),
+            (quote!(onwheel: passive | other), false, false),
+            (quote!(class: passive | other), false, false),
+        ] {
+            let attr: Attribute = parse2(tokens.clone()).unwrap();
+            assert_eq!(attr.modifiers.passive.is_some(), passive, "{tokens}");
+            assert_eq!(attr.modifiers.capture.is_some(), capture, "{tokens}");
+        }
+    }
+
+    #[test]
+    fn duplicate_event_listener_modifier() {
+        for tokens in [
+            quote!(onwheel: passive passive),
+            quote!(onwheel: capture passive capture |_| {}),
+        ] {
+            let error = parse2::<Attribute>(tokens).unwrap_err();
+            assert!(error.to_string().contains("duplicate listener modifier"));
+        }
+    }
 
     #[test]
     fn parse_attrs() {

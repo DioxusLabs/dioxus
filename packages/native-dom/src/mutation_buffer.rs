@@ -1,5 +1,5 @@
 //! Buffering of Dioxus mutations so that they can be applied after the VirtualDom has run
-use dioxus_vdom::{AnyValue, BorrowedAttributeValue, ElementId, WriteMutations};
+use dioxus_vdom::{AnyValue, BorrowedAttributeValue, ElementId, ListenerOptions, WriteMutations};
 use std::rc::Rc;
 
 /// A span of [`MutationBuffer::strings`]
@@ -39,8 +39,8 @@ enum BufferedMutation {
         value: BufferedAttributeValue,
     },
     SetText(StrSpan),
-    AddEventListener(StrSpan),
-    RemoveEventListener(StrSpan),
+    AddEventListener(StrSpan, ListenerOptions),
+    RemoveEventListener(StrSpan, ListenerOptions),
     Remove,
 }
 
@@ -110,8 +110,12 @@ impl MutationBuffer {
                     to.set_attribute(str(name), ns.map(str), value);
                 }
                 BufferedMutation::SetText(value) => to.set_text(str(value)),
-                BufferedMutation::AddEventListener(name) => to.add_event_listener(str(name)),
-                BufferedMutation::RemoveEventListener(name) => to.remove_event_listener(str(name)),
+                BufferedMutation::AddEventListener(name, options) => {
+                    to.add_event_listener(str(name), options)
+                }
+                BufferedMutation::RemoveEventListener(name, options) => {
+                    to.remove_event_listener(str(name), options)
+                }
                 BufferedMutation::Remove => to.remove(),
             }
         }
@@ -191,16 +195,16 @@ impl WriteMutations for MutationBuffer {
         self.mutations.push(BufferedMutation::SetText(value));
     }
 
-    fn add_event_listener(&mut self, name: &str) {
+    fn add_event_listener(&mut self, name: &str, options: ListenerOptions) {
         let name = self.push_str(name);
         self.mutations
-            .push(BufferedMutation::AddEventListener(name));
+            .push(BufferedMutation::AddEventListener(name, options));
     }
 
-    fn remove_event_listener(&mut self, name: &str) {
+    fn remove_event_listener(&mut self, name: &str, options: ListenerOptions) {
         let name = self.push_str(name);
         self.mutations
-            .push(BufferedMutation::RemoveEventListener(name));
+            .push(BufferedMutation::RemoveEventListener(name, options));
     }
 
     fn remove(&mut self) {

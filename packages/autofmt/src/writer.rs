@@ -573,6 +573,12 @@ impl<'a> Writer<'a> {
                 }
             }
             write!(self.out, ": ")?;
+            for modifier in [&attr.modifiers.passive, &attr.modifiers.capture]
+                .into_iter()
+                .flatten()
+            {
+                write!(self.out, "{modifier} ")?;
+            }
             self.write_attribute_value(&attr.value)?;
         }
 
@@ -904,6 +910,9 @@ impl<'a> Writer<'a> {
                 total += 2;
             } else {
                 total += self.attr_value_len(&attr.value);
+                total += 8
+                    * (usize::from(attr.modifiers.passive.is_some())
+                        + usize::from(attr.modifiers.capture.is_some()));
             }
 
             total += 6;

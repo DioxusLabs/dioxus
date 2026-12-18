@@ -143,9 +143,9 @@ impl WriteMutations for BufferedRenderer {
 
     fn set_text(&mut self, _value: &str) {}
 
-    fn add_event_listener(&mut self, _name: &str) {}
+    fn add_event_listener(&mut self, _name: &str, _options: ListenerOptions) {}
 
-    fn remove_event_listener(&mut self, _name: &str) {}
+    fn remove_event_listener(&mut self, _name: &str, _options: ListenerOptions) {}
 
     fn remove(&mut self) {}
 }

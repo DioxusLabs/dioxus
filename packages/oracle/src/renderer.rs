@@ -1,6 +1,8 @@
 use crate::snapshot::{SnapshotAttr, SnapshotNode, attr_key, format_snapshot_mismatch};
 use crate::vdom_snapshot::{fresh_snapshot, vdom_snapshot};
-use dioxus_vdom::{BorrowedAttributeValue, Element, ElementId, VirtualDom, WriteMutations};
+use dioxus_vdom::{
+    BorrowedAttributeValue, Element, ElementId, ListenerOptions, VirtualDom, WriteMutations,
+};
 use std::{fmt, mem};
 
 type NodeId = usize;
@@ -207,7 +209,7 @@ impl<R: RealDom> WriteMutations for StackWriter<'_, R> {
         self.backend.set_text(node, value);
     }
 
-    fn add_event_listener(&mut self, name: &str) {
+    fn add_event_listener(&mut self, name: &str, _options: ListenerOptions) {
         let entry = self.state.top();
         let element_id = entry
             .element_id
@@ -216,7 +218,7 @@ impl<R: RealDom> WriteMutations for StackWriter<'_, R> {
             .add_event_listener(entry.node, element_id, name);
     }
 
-    fn remove_event_listener(&mut self, name: &str) {
+    fn remove_event_listener(&mut self, name: &str, _options: ListenerOptions) {
         let entry = self.state.top();
         let element_id = entry
             .element_id
@@ -884,12 +886,12 @@ impl<W: WriteMutations> WriteMutations for EditCountingWriter<'_, W> {
         self.inner.set_text(value);
     }
 
-    fn add_event_listener(&mut self, name: &str) {
-        self.inner.add_event_listener(name);
+    fn add_event_listener(&mut self, name: &str, options: ListenerOptions) {
+        self.inner.add_event_listener(name, options);
     }
 
-    fn remove_event_listener(&mut self, name: &str) {
-        self.inner.remove_event_listener(name);
+    fn remove_event_listener(&mut self, name: &str, options: ListenerOptions) {
+        self.inner.remove_event_listener(name, options);
     }
 
     fn remove(&mut self) {
@@ -1269,8 +1271,8 @@ impl WriteMutations for RendererOracle {
         insert_before(m: usize);
         set_attribute(name: &str, ns: Option<&str>, value: BorrowedAttributeValue<'_>);
         set_text(value: &str);
-        add_event_listener(name: &str);
-        remove_event_listener(name: &str);
+        add_event_listener(name: &str, options: ListenerOptions);
+        remove_event_listener(name: &str, options: ListenerOptions);
         remove();
     }
 

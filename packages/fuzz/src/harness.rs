@@ -7,7 +7,9 @@ use crate::{
     vdom::App,
 };
 use dioxus_renderer_oracle::{EventListenerTarget, RendererOracle, SnapshotNode};
-use dioxus_vdom::{BorrowedAttributeValue, ElementId, Event, ScopeId, VirtualDom, WriteMutations};
+use dioxus_vdom::{
+    BorrowedAttributeValue, ElementId, Event, ListenerOptions, ScopeId, VirtualDom, WriteMutations,
+};
 use std::{
     any::Any,
     cell::RefCell,
@@ -316,13 +318,13 @@ impl WriteMutations for TargetedRendererOracle {
         self.current_renderer().set_text(value);
     }
 
-    fn add_event_listener(&mut self, name: &str) {
+    fn add_event_listener(&mut self, name: &str, options: ListenerOptions) {
         let id = self.renderer.current_stack_element_id();
         self.record_mutation(MutationTrace::AddEventListener {
             name: name.to_string(),
             id,
         });
-        self.current_renderer().add_event_listener(name);
+        self.current_renderer().add_event_listener(name, options);
         if let Some(id) = id {
             self.historical_event_listener_targets
                 .insert(EventListenerTarget {
@@ -332,13 +334,13 @@ impl WriteMutations for TargetedRendererOracle {
         }
     }
 
-    fn remove_event_listener(&mut self, name: &str) {
+    fn remove_event_listener(&mut self, name: &str, options: ListenerOptions) {
         let id = self.renderer.current_stack_element_id();
         self.record_mutation(MutationTrace::RemoveEventListener {
             name: name.to_string(),
             id,
         });
-        self.current_renderer().remove_event_listener(name);
+        self.current_renderer().remove_event_listener(name, options);
     }
 
     fn remove(&mut self) {

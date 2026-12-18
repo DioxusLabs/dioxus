@@ -134,6 +134,8 @@ impl WebviewEdits {
             element,
             name,
             bubbles,
+            capture,
+            default_prevented,
             data,
         } = event;
         let Some(desktop_context) = self.desktop_context.get() else {
@@ -219,11 +221,22 @@ impl WebviewEdits {
         };
 
         let event = dioxus_vdom::Event::new(as_any, bubbles);
-        self.runtime
-            .handle_event_for_target(self.target_id, &name, event.clone(), element);
+        if default_prevented == Some(true) {
+            event.prevent_default();
+        }
+        self.runtime.handle_event_phase_for_target(
+            self.target_id,
+            &name,
+            event.clone(),
+            element,
+            capture,
+        );
 
         // Get the response from the event
-        SynchronousEventResponse::new(!event.default_action_enabled())
+        SynchronousEventResponse {
+            prevent_default: !event.default_action_enabled(),
+            stop_propagation: capture == Some(true) && event.propagation_stopped(),
+        }
     }
 }
 
@@ -684,13 +697,18 @@ impl WebviewInstance {
 pub struct SynchronousEventResponse {
     #[serde(rename = "preventDefault")]
     prevent_default: bool,
+    #[serde(rename = "stopPropagation")]
+    stop_propagation: bool,
 }
 
 impl SynchronousEventResponse {
     /// Create a new SynchronousEventResponse
     #[allow(unused)]
     pub fn new(prevent_default: bool) -> Self {
-        Self { prevent_default }
+        Self {
+            prevent_default,
+            stop_propagation: false,
+        }
     }
 }
 

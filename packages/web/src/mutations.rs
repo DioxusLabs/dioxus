@@ -1,6 +1,7 @@
 use crate::dom::WebsysDom;
 use dioxus_html::event_bubbles;
-use dioxus_vdom::{BorrowedAttributeValue, ElementId, WriteMutations};
+use dioxus_interpreter_js::listener_flags;
+use dioxus_vdom::{BorrowedAttributeValue, ElementId, ListenerOptions, WriteMutations};
 #[cfg(feature = "mounted")]
 use wasm_bindgen::JsCast;
 
@@ -119,7 +120,7 @@ impl WriteMutations for WebsysDom {
         self.interpreter.set_top_text(value)
     }
 
-    fn add_event_listener(&mut self, name: &str) {
+    fn add_event_listener(&mut self, name: &str, options: ListenerOptions) {
         // mounted events are fired immediately after the element is mounted.
         if name == "mounted" {
             #[cfg(feature = "mounted")]
@@ -127,17 +128,21 @@ impl WriteMutations for WebsysDom {
             return;
         }
 
-        self.interpreter
-            .new_top_event_listener(name, event_bubbles(name) as u8);
+        self.interpreter.new_top_event_listener(
+            name,
+            listener_flags(event_bubbles(name), options.passive, options.capture),
+        );
     }
 
-    fn remove_event_listener(&mut self, name: &str) {
+    fn remove_event_listener(&mut self, name: &str, options: ListenerOptions) {
         if name == "mounted" {
             return;
         }
 
-        self.interpreter
-            .remove_top_event_listener(name, event_bubbles(name) as u8);
+        self.interpreter.remove_top_event_listener(
+            name,
+            listener_flags(event_bubbles(name), options.passive, options.capture),
+        );
     }
 
     fn remove(&mut self) {

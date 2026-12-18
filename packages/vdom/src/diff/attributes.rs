@@ -173,11 +173,15 @@ impl VNode {
         to: &mut dyn WriteMutations,
     ) {
         let AttributeDelta { key, old, new } = delta;
-        let old_listener = matches!(old.map(|a| &a.value), Some(AttributeValue::Listener(_)));
-        let new_listener = matches!(new.map(|a| &a.value), Some(AttributeValue::Listener(_)));
+        let listener_options = |attr: Option<&Attribute>| match attr.map(|a| &a.value) {
+            Some(AttributeValue::Listener(listener)) => Some(listener.options()),
+            _ => None,
+        };
+        let old_listener = listener_options(old);
+        let new_listener = listener_options(new);
 
         // Listener-to-listener: events dispatch by path and the handler in the vdom is already current.
-        if old_listener && new_listener {
+        if old_listener.is_some() && old_listener == new_listener {
             return;
         }
 
@@ -191,12 +195,11 @@ impl VNode {
         // Clear the old slot when the upcoming write won't naturally overwrite it: listeners
         // are torn down explicitly, and installing a listener doesn't clear a prior attribute.
         match (old_listener, new_listener, old) {
-            // The old attribute was a listener and the new one is not, so remove the old listener.
-            (true, _, Some(old)) => {
-                to.remove_event_listener(&old.name[2..]);
+            (Some(options), _, Some(old)) => {
+                to.remove_event_listener(&old.name[2..], options);
             }
             // The old attribute was a value and the new one is a listener, so clear the old value that the new listener won't overwrite.
-            (false, true, Some(_)) => {
+            (None, Some(_), Some(_)) => {
                 let (name, namespace) = key;
                 to.set_attribute(name, namespace, BorrowedAttributeValue::None);
             }
@@ -207,7 +210,7 @@ impl VNode {
         // A removed listener has nothing attribute-shaped left to clear.
         if let Some(new) = new {
             Self::write_attribute_to_current(new, target.id, target.mount, dom, to);
-        } else if !old_listener {
+        } else if old_listener.is_none() {
             Self::remove_attribute_or_restore_static(anchor, key, to)
         }
     }
@@ -255,9 +258,9 @@ impl VNode {
         to: &mut dyn WriteMutations,
     ) {
         let value = match &attribute.value {
-            AttributeValue::Listener(_) => {
+            AttributeValue::Listener(listener) => {
                 dom.set_element_ref_for_mount(mount, id);
-                to.add_event_listener(&attribute.name[2..]);
+                to.add_event_listener(&attribute.name[2..], listener.options());
                 return;
             }
             AttributeValue::Text(value) => BorrowedAttributeValue::Text(value),

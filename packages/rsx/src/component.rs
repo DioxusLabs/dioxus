@@ -189,6 +189,18 @@ impl Component {
         let mut seen = HashSet::new();
 
         for field in self.fields.iter() {
+            if let Some(modifier) = field
+                .modifiers
+                .passive
+                .as_ref()
+                .or(field.modifiers.capture.as_ref())
+            {
+                self.diagnostics.push(
+                    modifier
+                        .span()
+                        .error("Listener modifiers can only be used on element attributes."),
+                );
+            }
             match &field.name {
                 AttributeName::Custom(_) => {}
                 AttributeName::BuiltIn(k) => {

@@ -131,8 +131,8 @@ impl HydrationCursor {
     }
 
     /// Attach a listener to the element most recently mapped under `id`.
-    pub(super) fn attach_listener(&self, id: u32, name: &str, bubbles: bool) {
-        self.base().set_node_listener(id, name, bubbles);
+    pub(super) fn attach_listener(&self, id: u32, name: &str, flags: u8) {
+        self.base().set_node_listener(id, name, flags);
     }
 
     /// Descend into the current cursor's children.

@@ -66,6 +66,48 @@ fn app() -> Element {
         DocumentElements {}
         MergeStyles {}
         SelectMultiple {}
+        ListenerModifiers {}
+    }
+}
+
+#[component]
+fn ListenerModifiers() -> Element {
+    let mut trace = use_signal(String::new);
+    let mut stop = use_signal(|| false);
+    let mut active = use_signal(|| false);
+    let mut cancel_in_capture = use_signal(|| false);
+
+    rsx! {
+        section {
+            onwheel: capture move |event| {
+                trace.write().push('C');
+                if stop() {
+                    event.stop_propagation();
+                }
+                if cancel_in_capture() {
+                    event.prevent_default();
+                }
+            },
+            div {
+                onwheel: move |event| {
+                    trace.write().push('B');
+                    if active() {
+                        event.prevent_default();
+                    }
+                },
+                button {
+                    id: "listener-target",
+                    onwheel: passive move |event| {
+                        trace.write().push(if event.default_action_enabled() { 'T' } else { 'X' });
+                        event.prevent_default();
+                    },
+                }
+            },
+        }
+        output { id: "listener-trace", "{trace}" }
+        button { id: "listener-active", onclick: move |_| active.set(true) }
+        button { id: "listener-cancel-capture", onclick: move |_| cancel_in_capture.set(true) }
+        button { id: "listener-stop", onclick: move |_| stop.set(true) }
     }
 }
 
