@@ -15,8 +15,8 @@ use dioxus_history::{History, MemoryHistory};
 use dioxus_hooks::to_owned;
 use dioxus_html::{FileData, FormValue, HtmlEvent, PlatformEventData, SerializedFileData};
 use futures_util::{pin_mut, FutureExt};
+use std::cell::OnceCell;
 use std::sync::{atomic::AtomicBool, Arc};
-use std::{cell::OnceCell, time::Duration};
 use std::{rc::Rc, task::Waker};
 use wry::{DragDropEvent, RequestAsyncResponder, WebContext, WebViewBuilder, WebViewId};
 
@@ -600,12 +600,13 @@ impl WebviewInstance {
     }
 
     /// Displays a toast to the developer.
+    #[cfg(all(feature = "devtools", debug_assertions))]
     pub(crate) fn show_toast(
         &self,
         header_text: &str,
         message: &str,
         level: &str,
-        duration: Duration,
+        duration: std::time::Duration,
         after_reload: bool,
     ) {
         let as_ms = duration.as_millis();
