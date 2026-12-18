@@ -60,13 +60,13 @@ fn app() -> Element {
         }
         div { class: "eval-result", "{eval_result}" }
         PreventDefault {}
-        ListenerModifiers {}
         OnMounted {}
         PointerCapture {}
         WebSysClosure {}
         DocumentElements {}
         MergeStyles {}
         SelectMultiple {}
+        ListenerModifiers {}
     }
 }
 
