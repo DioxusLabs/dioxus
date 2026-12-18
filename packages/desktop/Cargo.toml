@@ -151,5 +151,10 @@ name = "check_multiwindow"
 path = "headless_tests/multiwindow.rs"
 harness = false
 
+[[test]]
+name = "check_mounted"
+path = "headless_tests/mounted.rs"
+harness = false
+
 [lints]
 workspace = true
