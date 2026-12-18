@@ -4,6 +4,8 @@
 use super::{component, node};
 use blitz_dom::Document;
 use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent, UiEventData};
+use blitz_traits::shell::Viewport;
+use blitz_traits::time::Timestamp;
 use dioxus::prelude::*;
 use dioxus_native_dom::DioxusDocument;
 use keyboard_types::{Code, Key, Location, Modifiers};
@@ -130,4 +132,31 @@ fn listeners_run_in_capture_and_bubble_order_around_element_handlers() {
     press(&mut doc, "#target");
     assert!(doc.inner().query_selector("#count").unwrap().is_none());
     assert!(text(&doc, "#log").ends_with("document capture, element, document, window"));
+}
+
+#[test]
+fn a_window_resize_listener_reports_the_viewport_size() {
+    fn app() -> Element {
+        let mut size = use_signal(String::new);
+        use_window_listener!(resize, move |event| {
+            size.set(format!("{}x{}", event.width(), event.height()));
+        });
+        rsx! {
+            div { id: "size", "{size}" }
+        }
+    }
+
+    let mut doc = component(app);
+    doc.poll(None);
+    assert_eq!(text(&doc, "#size"), "");
+
+    let viewport = doc.inner().viewport().clone();
+    doc.inner_mut().set_viewport(Viewport::new(
+        600,
+        300,
+        viewport.hidpi_scale,
+        viewport.color_scheme,
+    ));
+    doc.resolve_and_settle(Timestamp::ZERO, None);
+    assert_eq!(text(&doc, "#size"), "600x300");
 }
