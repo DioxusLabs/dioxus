@@ -12,9 +12,9 @@ use base64::prelude::BASE64_STANDARD;
 use dioxus_hooks::to_owned;
 use dioxus_html::{FileData, FormValue, HtmlEvent, PlatformEventData, SerializedFileData};
 use dioxus_vdom::{RenderTargetId, Runtime, VirtualDom};
+use std::cell::OnceCell;
 use std::rc::Rc;
 use std::sync::{Arc, atomic::AtomicBool};
-use std::{cell::OnceCell, time::Duration};
 use wry::{DragDropEvent, RequestAsyncResponder, WebContext, WebViewBuilder, WebViewId};
 
 fn restore_window_state(
@@ -654,12 +654,13 @@ impl WebviewInstance {
     }
 
     /// Displays a toast to the developer.
+    #[cfg(all(feature = "devtools", debug_assertions))]
     pub(crate) fn show_toast(
         &self,
         header_text: &str,
         message: &str,
         level: &str,
-        duration: Duration,
+        duration: std::time::Duration,
         after_reload: bool,
     ) {
         let as_ms = duration.as_millis();

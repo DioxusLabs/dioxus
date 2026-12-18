@@ -12,7 +12,6 @@ use std::{
     collections::{BTreeMap, HashMap},
     rc::Rc,
     task::Waker,
-    time::Duration,
 };
 use tao::{
     dpi::PhysicalSize,
@@ -38,6 +37,7 @@ pub(crate) struct App {
     pub(crate) disable_dma_buf_on_wayland: bool,
     pub(crate) webviews: HashMap<WindowId, WebviewInstance>,
     pub(crate) float_all: bool,
+    #[cfg(any(debug_assertions, feature = "devtools"))]
     pub(crate) show_devtools: bool,
     pub(crate) tray_icon_show_window_on_click: bool,
     pub(crate) dom_waker: Waker,
@@ -67,6 +67,7 @@ impl App {
             #[cfg(all(feature = "devtools", debug_assertions))]
             pending_hot_reload_msgs: Vec::new(),
             float_all: false,
+            #[cfg(any(debug_assertions, feature = "devtools"))]
             show_devtools: false,
             tray_icon_show_window_on_click,
             dom_waker,
@@ -126,6 +127,7 @@ impl App {
                 }
                 self.float_all = !self.float_all;
             }
+            #[cfg(any(debug_assertions, feature = "devtools"))]
             "dioxus-toggle-dev-tools" => {
                 self.show_devtools = !self.show_devtools;
                 for app_webview in self.webviews.values() {
@@ -418,7 +420,7 @@ impl App {
         header_text: &str,
         message: &str,
         level: &str,
-        duration: Duration,
+        duration: std::time::Duration,
         after_reload: bool,
     ) {
         for app_webview in self.webviews.values() {
