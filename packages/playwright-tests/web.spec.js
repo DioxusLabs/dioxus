@@ -108,6 +108,30 @@ test("prevent default", async ({ page }) => {
   await expect(a).toHaveText("Psych!");
 });
 
+test("global listeners respect capture, passive, and disable", async ({ page }) => {
+  await page.goto("http://localhost:9990");
+  const order = page.locator("#listener-order");
+  const dispatch = (id) => page.locator(id).evaluate((node) => node.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+  ));
+
+  await expect.poll(() => dispatch("#listener-toggle")).toBe(false);
+  await expect(order).toHaveText("window:document:");
+
+  await page.locator("#listener-toggle").click();
+  await expect(page.locator("#listener-enabled")).toHaveText("false");
+  expect(await dispatch("#listener-toggle")).toBe(true);
+  await expect(order).toHaveText("window:document:window:");
+
+  const element = page.locator("#listener-resize-element");
+  await element.evaluate((node) => { node.style.width = "343px"; });
+  await expect(element).toHaveText("343");
+  await expect(page.locator("#listener-viewport")).toBeEmpty();
+
+  await page.setViewportSize({ width: 800, height: 600 });
+  await expect(page.locator("#listener-viewport")).toHaveText("800x600");
+});
+
 test("onmounted", async ({ page }) => {
   await page.goto("http://localhost:9990");
 
@@ -120,15 +144,15 @@ test("mounted pointer capture retargets movement until released", async ({ page 
   await page.goto("http://localhost:9990");
 
   const target = page.locator("#pointer-capture");
-  const outside = await page.locator("#pointer-capture-outside").boundingBox();
+  const outside = page.locator("#pointer-capture-outside");
   await target.hover();
   await page.mouse.down();
   await expect(target).toHaveText("captured");
 
-  await page.mouse.move(outside.x + 5, outside.y + 5);
+  await outside.hover({ position: { x: 5, y: 5 }, force: true });
   await expect(target).toHaveText("released");
 
-  await page.mouse.move(outside.x + 10, outside.y + 5);
+  await outside.hover({ position: { x: 10, y: 5 } });
   await expect(target).toHaveText("outside");
   await page.mouse.up();
 });

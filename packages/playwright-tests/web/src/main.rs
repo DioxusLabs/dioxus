@@ -60,12 +60,60 @@ fn app() -> Element {
         }
         div { class: "eval-result", "{eval_result}" }
         PreventDefault {}
+        GlobalListeners {}
         OnMounted {}
         PointerCapture {}
         WebSysClosure {}
         DocumentElements {}
         MergeStyles {}
         SelectMultiple {}
+    }
+}
+
+#[component]
+fn GlobalListeners() -> Element {
+    let mut enabled = use_signal(|| true);
+    let mut order = use_signal(String::new);
+    let mut viewport = use_signal(String::new);
+    let mut element_width = use_signal(|| 0);
+    use_window_listener!(
+        resize,
+        move |event| viewport.set(format!("{}x{}", event.width(), event.height())),
+        capture: true,
+    );
+    use_window_listener!(
+        keydown,
+        move |event| {
+            if event.key() == Key::Named(dioxus::html::NamedKey::Escape) {
+                order.write().push_str("window:");
+                event.prevent_default();
+            }
+        },
+        capture: true,
+        passive: true,
+    );
+    use_document_listener!(
+        keydown,
+        move |event| {
+            if event.key() == Key::Named(dioxus::html::NamedKey::Escape) {
+                order.write().push_str("document:");
+                event.prevent_default();
+            }
+        },
+        enabled: enabled(),
+    );
+
+    rsx! {
+        button { id: "listener-toggle", onclick: move |_| enabled.toggle(), "Toggle document listener" }
+        div { id: "listener-order", "{order}" }
+        div { id: "listener-enabled", "{enabled}" }
+        div { id: "listener-viewport", "{viewport}" }
+        div {
+            id: "listener-resize-element",
+            width: "120px",
+            onresize: move |event| element_width.set(event.get_border_box_size().unwrap().width as u32),
+            "{element_width}"
+        }
     }
 }
 
