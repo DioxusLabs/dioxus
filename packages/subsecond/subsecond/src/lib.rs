@@ -718,16 +718,20 @@ pub fn aslr_reference() -> usize {
     return 0;
 
     #[cfg(not(target_family = "wasm"))]
-    unsafe {
+    {
         use std::ffi::c_void;
+        use std::sync::atomic::{AtomicPtr, Ordering};
 
-        // The first call to this function should occur in the
-        static mut MAIN_PTR: *mut c_void = std::ptr::null_mut();
+        // The first call to this function should occur in the main executable. The pointer is cached
+        // in an atomic so concurrent first calls don't race; every caller resolves the same address.
+        static MAIN_PTR: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
-        if MAIN_PTR.is_null() {
+        let mut ptr = MAIN_PTR.load(Ordering::Acquire);
+
+        if ptr.is_null() {
             #[cfg(unix)]
             {
-                MAIN_PTR = libc::dlsym(libc::RTLD_DEFAULT, c"main".as_ptr() as _);
+                ptr = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"main".as_ptr() as _) };
             }
 
             #[cfg(windows)]
@@ -740,12 +744,15 @@ pub fn aslr_reference() -> usize {
                     ) -> *mut std::ffi::c_void;
                 }
 
-                MAIN_PTR =
-                    GetProcAddress(GetModuleHandleA(std::ptr::null()), c"main".as_ptr() as _) as _;
+                ptr = unsafe {
+                    GetProcAddress(GetModuleHandleA(std::ptr::null()), c"main".as_ptr() as _) as _
+                };
             }
+
+            MAIN_PTR.store(ptr, Ordering::Release);
         }
 
-        MAIN_PTR as usize
+        ptr as usize
     }
 }
 
@@ -957,3 +964,29 @@ impl_hot_function!(
     (Fn8Marker, A, B, C, D, E, F, G, H),
     (Fn9Marker, A, B, C, D, E, F, G, H, I)
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Concurrent first calls must not race on the cached pointer (run under Miri to catch it).
+    #[test]
+    fn concurrent_aslr_reference_calls_agree() {
+        use std::sync::{Arc, Barrier};
+
+        let barrier = Arc::new(Barrier::new(8));
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    aslr_reference()
+                })
+            })
+            .collect();
+
+        let results: Vec<usize> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        assert!(results.iter().all(|&r| r == results[0]));
+        assert_eq!(aslr_reference(), results[0]);
+    }
+}
