@@ -116,6 +116,30 @@ test("onmounted", async ({ page }) => {
   await expect(mountedDiv).toHaveText("onmounted was called 1 times");
 });
 
+test("capture and passive listeners preserve order and cancellation", async ({ page }) => {
+  await page.goto("http://localhost:9990");
+  const target = page.locator("#listener-target");
+  const trace = page.locator("#listener-trace");
+  const wheel = () => target.evaluate(element => element.dispatchEvent(
+    new WheelEvent("wheel", { bubbles: true, cancelable: true }),
+  ));
+
+  expect(await wheel()).toBe(true);
+  await expect(trace).toHaveText("CTB");
+
+  await page.locator("#listener-active").click();
+  expect(await wheel()).toBe(false);
+  await expect(trace).toHaveText("CTBCTB");
+
+  await page.locator("#listener-cancel-capture").click();
+  expect(await wheel()).toBe(false);
+  await expect(trace).toHaveText("CTBCTBCXB");
+
+  await page.locator("#listener-stop").click();
+  expect(await wheel()).toBe(false);
+  await expect(trace).toHaveText("CTBCTBCXBC");
+});
+
 test("mounted pointer capture retargets movement until released", async ({ page }) => {
   await page.goto("http://localhost:9990");
 

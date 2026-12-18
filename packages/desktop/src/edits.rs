@@ -19,7 +19,7 @@
 //! and key. The webview will then reconnect to the new port and continue receiving edits.
 
 use dioxus_interpreter_js::MutationState;
-use dioxus_vdom::{BorrowedAttributeValue, ElementId, WriteMutations};
+use dioxus_vdom::{BorrowedAttributeValue, ElementId, ListenerOptions, WriteMutations};
 use futures_channel::oneshot;
 use futures_util::FutureExt;
 use rand::{RngCore, SeedableRng};
@@ -92,8 +92,8 @@ impl WriteMutations for WryQueue {
         insert_before(m: usize);
         set_attribute(name: &str, ns: Option<&str>, value: BorrowedAttributeValue<'_>);
         set_text(value: &str);
-        add_event_listener(name: &str);
-        remove_event_listener(name: &str);
+        add_event_listener(name: &str, options: ListenerOptions);
+        remove_event_listener(name: &str, options: ListenerOptions);
         remove();
     }
 }

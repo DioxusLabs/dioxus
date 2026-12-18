@@ -179,8 +179,8 @@ impl WebsysDom {
         for anchor_id in dynamic_attrs.mounted_events {
             self.send_mount_event(anchor_id);
         }
-        for (event_name, bubbles) in dynamic_attrs.listeners {
-            cursor.attach_listener(id_arg, event_name, bubbles);
+        for (event_name, flags) in dynamic_attrs.listeners {
+            cursor.attach_listener(id_arg, event_name, flags);
         }
 
         if element.has_children() {
@@ -212,7 +212,7 @@ impl WebsysDom {
                 .ok_or(VNodeNotInitialized)?;
             dynamic_attrs.mounted_id = Some(anchor_id);
             for attribute in anchor.attrs().flat_map(|slot| slot.attrs()) {
-                if matches!(attribute.value, AttributeValue::Listener(_)) {
+                if let AttributeValue::Listener(listener) = &attribute.value {
                     if attribute.name == "onmounted" {
                         #[cfg(feature = "mounted")]
                         dynamic_attrs.mounted_events.push(anchor_id);
@@ -220,7 +220,13 @@ impl WebsysDom {
                         let event_name =
                             attribute.name.strip_prefix("on").unwrap_or(attribute.name);
                         let bubbles = dioxus_html::event_bubbles(event_name);
-                        dynamic_attrs.listeners.push((event_name, bubbles));
+                        let options = listener.options();
+                        let flags = dioxus_interpreter_js::listener_flags(
+                            bubbles,
+                            options.passive,
+                            options.capture,
+                        );
+                        dynamic_attrs.listeners.push((event_name, flags));
                     }
                 }
             }
@@ -231,7 +237,7 @@ impl WebsysDom {
 
 struct ElementDynamicAttrs {
     mounted_id: Option<ElementId>,
-    listeners: Vec<(&'static str, bool)>,
+    listeners: Vec<(&'static str, u8)>,
     #[cfg(feature = "mounted")]
     mounted_events: Vec<ElementId>,
 }

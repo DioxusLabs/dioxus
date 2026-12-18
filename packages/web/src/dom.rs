@@ -9,7 +9,7 @@
 use std::{any::Any, rc::Rc};
 
 use dioxus_interpreter_js::unified_bindings::Interpreter;
-use dioxus_vdom::{ElementId, Runtime};
+use dioxus_vdom::{ElementId, RenderTargetId, Runtime};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{Event, Node};
 
@@ -65,11 +65,11 @@ impl WebsysDom {
         // The closure type we pass to the dom may be invoked recursively if one event triggers another. For example,
         // one event could focus another element which triggers the focus event of the new element like inhttps://github.com/DioxusLabs/dioxus/issues/2882.
         // The Closure<dyn Fn(_)> type can invoked recursively, but Closure<dyn FnMut()> cannot
-        let handler: Closure<dyn Fn(&Event)> = Closure::wrap(Box::new({
+        let handler: Closure<dyn Fn(Event, bool)> = Closure::wrap(Box::new({
             let runtime = runtime.clone();
-            move |web_sys_event: &web_sys::Event| {
+            move |web_sys_event: web_sys::Event, capture: bool| {
                 let name = web_sys_event.type_();
-                let element = walk_event_for_id(web_sys_event);
+                let element = walk_event_for_id(&web_sys_event);
                 let bubbles = web_sys_event.bubbles();
 
                 let Some((element, target)) = element else {
@@ -80,17 +80,31 @@ impl WebsysDom {
                 // a plain Event with a typed name like "keydown" that isn't
                 // actually a KeyboardEvent. Drop events whose JS type doesn't
                 // match what the converters will unchecked-cast to.
-                if !event_type_matches(name.as_str(), web_sys_event) {
+                if !event_type_matches(name.as_str(), &web_sys_event) {
                     return;
                 }
 
                 let data = virtual_event_from_websys_event(web_sys_event.clone(), target);
 
                 let event = dioxus_vdom::Event::new(Rc::new(data) as Rc<dyn Any>, bubbles);
-                runtime.handle_event(name.as_str(), event.clone(), element);
+                let default_prevented = web_sys_event.default_prevented();
+                if default_prevented {
+                    event.prevent_default();
+                }
+                runtime.handle_event_phase_for_target(
+                    RenderTargetId::ROOT,
+                    name.as_str(),
+                    event.clone(),
+                    element,
+                    Some(capture),
+                );
+
+                if capture && event.propagation_stopped() {
+                    web_sys_event.stop_propagation();
+                }
 
                 // Prevent the default action if the user set prevent default on the event
-                let prevent_default = !event.default_action_enabled();
+                let prevent_default = !default_prevented && !event.default_action_enabled();
                 if prevent_default {
                     web_sys_event.prevent_default();
                 }

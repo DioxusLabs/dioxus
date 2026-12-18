@@ -1267,6 +1267,17 @@ fn duplicating_dynamic_attributes() {
     assert!(valid);
 }
 
+#[test]
+fn listener_modifiers_require_matching_compiled_handler() {
+    let passive = quote! { div { onwheel: passive handler } };
+    let capture = quote! { div { onwheel: capture handler } };
+    assert!(can_hotreload(
+        passive.clone(),
+        quote! { div { onwheel: passive handler, "new text" } },
+    ));
+    assert!(!can_hotreload(passive, capture));
+}
+
 // We should be able to fill in empty nodes
 #[test]
 fn valid_fill_empty() {

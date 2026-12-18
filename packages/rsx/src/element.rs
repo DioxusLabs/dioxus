@@ -95,6 +95,7 @@ impl Parse for Element {
                 name: AttributeName::Spread(spread.dots),
                 colon: None,
                 value: AttributeValue::AttrExpr(PartialExpr::from_expr(&spread.expr)),
+                modifiers: Default::default(),
                 comma: spread.comma,
                 el_name: Some(name.clone()),
             });
@@ -203,6 +204,7 @@ impl Element {
             self.merged_attributes.push(Attribute {
                 name: attr.name.clone(),
                 value: AttributeValue::AttrLiteral(out_lit),
+                modifiers: Default::default(),
                 colon: attr.colon,
                 comma: matching_attrs.last().unwrap().comma,
                 el_name: attr.el_name.clone(),
