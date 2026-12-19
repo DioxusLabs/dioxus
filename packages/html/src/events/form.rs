@@ -73,9 +73,12 @@ impl FormData {
         self.inner.as_any().downcast_ref::<T>()
     }
 
-    /// Did this form pass its own validation?
+    /// Does the form this event belongs to satisfy its validation constraints?
+    ///
+    /// If the event's target has no form, this is the validity of the target itself.
+    /// Elements that cannot be validated are always valid.
     pub fn valid(&self) -> bool {
-        !self.inner.value().is_empty()
+        self.inner.valid()
     }
 }
 
@@ -222,8 +225,12 @@ mod serialize {
         #[serde(default)]
         pub values: Vec<SerializedFormObject>,
 
-        #[serde(default)]
+        #[serde(default = "default_valid")]
         pub valid: bool,
+    }
+
+    fn default_valid() -> bool {
+        true
     }
 
     #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Clone)]
