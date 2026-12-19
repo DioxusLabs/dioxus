@@ -163,13 +163,12 @@ impl ClientRequest {
 
     /// Creates a new reqwest request builder with the method, url, and headers set from this ClientRequest
     ///
-    /// Using this method attaches `X-Request-Client: dioxus` header to the request.
+    /// The request carries the headers from [`get_request_headers`], which by default is just
+    /// `X-Request-Client: dioxus`.
     pub fn new_reqwest_request(&self) -> reqwest::RequestBuilder {
         let client = GLOBAL_REQUEST_CLIENT.get_or_init(Self::new_reqwest_client);
 
-        let mut req = client
-            .request(self.method.clone(), self.url.clone())
-            .header("X-Request-Client", "dioxus");
+        let mut req = client.request(self.method.clone(), self.url.clone());
 
         for (key, value) in self.headers.iter() {
             req = req.header(key, value);
@@ -178,7 +177,10 @@ impl ClientRequest {
         req
     }
 
-    /// Using this method attaches `X-Request-Client-Dioxus` header to the request.
+    /// Creates a new gloo-net request builder with the method, url, and headers set from this ClientRequest
+    ///
+    /// The request carries the headers from [`get_request_headers`], which by default is just
+    /// `X-Request-Client: dioxus`.
     #[cfg(feature = "web")]
     pub fn new_gloo_request(&self) -> gloo_net::http::RequestBuilder {
         let mut builder = gloo_net::http::RequestBuilder::new(
@@ -193,7 +195,6 @@ impl ClientRequest {
             )
             .as_str(),
         )
-        .header("X-Request-Client", "dioxus")
         .method(self.method.clone());
 
         for (key, value) in self.headers.iter() {
@@ -544,21 +545,58 @@ pub fn get_server_url() -> &'static str {
 static ROOT_URL: RwLock<Option<&'static str>> = RwLock::new(None);
 
 /// Delete the extra request headers for all server functions.
+///
+/// This also removes the default `X-Request-Client: dioxus` header.
 pub fn clear_request_headers() {
     REQUEST_HEADERS.lock().unwrap().clear();
 }
 
 /// Set the extra request headers for all server functions.
+///
+/// This replaces the current headers, including the default `X-Request-Client: dioxus` header.
 pub fn set_request_headers(headers: HeaderMap) {
     *REQUEST_HEADERS.lock().unwrap() = headers;
 }
 
 /// Returns the extra request headers for all server functions.
+///
+/// Until changed with [`set_request_headers`] or [`clear_request_headers`], this is
+/// `X-Request-Client: dioxus`.
 pub fn get_request_headers() -> HeaderMap {
     REQUEST_HEADERS.lock().unwrap().clone()
 }
 
-static REQUEST_HEADERS: LazyLock<Mutex<HeaderMap>> = LazyLock::new(|| Mutex::new(HeaderMap::new()));
+static REQUEST_HEADERS: LazyLock<Mutex<HeaderMap>> = LazyLock::new(|| {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        HeaderName::from_static("x-request-client"),
+        HeaderValue::from_static("dioxus"),
+    );
+    Mutex::new(headers)
+});
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // One test, because the headers are process-global state.
+    #[test]
+    fn request_client_header_is_a_removable_default() {
+        let marker = |request: &ClientRequest| request.headers.get("x-request-client").cloned();
+        let request = || ClientRequest::new(Method::GET, "/api/test".to_string(), &());
+
+        assert_eq!(marker(&request()), Some(HeaderValue::from_static("dioxus")));
+
+        clear_request_headers();
+        assert_eq!(marker(&request()), None);
+
+        let mut headers = HeaderMap::new();
+        headers.insert("x-custom", HeaderValue::from_static("1"));
+        set_request_headers(headers);
+        assert_eq!(marker(&request()), None);
+        assert!(request().headers.contains_key("x-custom"));
+    }
+}
 
 pub trait ClientResponseDriver {
     fn status(&self) -> StatusCode;
