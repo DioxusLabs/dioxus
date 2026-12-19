@@ -402,7 +402,11 @@ impl SubscriberList for StoreSubscribers {
     /// Remove a subscriber from the subscription list for this path in the store. If the node has no subscribers left
     /// remove that node from the subscription tree.
     fn remove(&self, subscriber: &ReactiveContext) {
-        let Ok(mut write) = self.subscriptions.inner.try_write_unchecked() else {
+        // Unsubscribing runs when a reactive context is dropped, which can happen while a scope
+        // above the store's owner is on the scope stack (e.g. a window being closed). Write to the
+        // underlying box directly to skip the hoisting warning; if the store is already dropped,
+        // there is nothing to remove.
+        let Ok(mut write) = self.subscriptions.inner.value().try_write() else {
             return;
         };
         let mut empty_prefixes = Vec::new();
