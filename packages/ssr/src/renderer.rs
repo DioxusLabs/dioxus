@@ -2,7 +2,8 @@ use super::cache::Segment;
 use crate::cache::StringCache;
 
 use dioxus_vdom::{
-    Attribute, AttributeValue, DynamicNode, Element, MountedVNode, ScopeId, Template, VirtualDom,
+    Attribute, AttributeValue, DynamicNode, DynamicNodeSlot, Element, MountedVNode, ScopeId,
+    Template, VNodeChild, VirtualDom,
 };
 use rustc_hash::FxHashMap;
 use std::fmt::Write;
@@ -121,12 +122,13 @@ impl Renderer {
             .vnode()
             .dynamic_anchors()
             .flat_map(|anchor| anchor.nodes());
+        let mut dynamic_node_idx = 0usize;
         let mut dynamic_attrs = template
             .vnode()
             .dynamic_anchors()
             .flat_map(|anchor| anchor.attrs());
 
-        for segment in entry.segments.iter() {
+        for (segment_idx, segment) in entry.segments.iter().enumerate() {
             match segment {
                 Segment::Attr => {
                     let attrs = dynamic_attrs
@@ -153,6 +155,7 @@ impl Renderer {
                     let slot = dynamic_nodes
                         .next()
                         .expect("SSR node segment must point at a dynamic node");
+                    dynamic_node_idx += 1;
                     match &*slot {
                         DynamicNode::Component(node) => {
                             if let Some(render_components) = self.render_components.clone() {
@@ -167,11 +170,7 @@ impl Renderer {
                         }
                         DynamicNode::Text(text) => {
                             if escaped {
-                                write!(
-                                    buf,
-                                    "{}",
-                                    askama_escape::escape(&text.value, askama_escape::Html)
-                                )?;
+                                write_escaped_html_text(buf, &text.value)?;
                             } else {
                                 write!(buf, "{}", text.value)?;
                             }
@@ -226,6 +225,22 @@ impl Renderer {
                             AttributeValue::Int(i) => write!(buf, "{}", i)?,
                             _ => {}
                         }
+                    }
+                }
+                Segment::CompensateLeadingNewline => {
+                    let remaining_nodes = template
+                        .vnode()
+                        .dynamic_anchors()
+                        .flat_map(|anchor| anchor.nodes())
+                        .skip(dynamic_node_idx);
+                    if next_rendered_char_is_newline(
+                        &entry.segments[segment_idx + 1..],
+                        remaining_nodes,
+                        template,
+                        dom,
+                        parent_escaped,
+                    ) {
+                        buf.write_char('\n')?;
                     }
                 }
             }
@@ -381,6 +396,116 @@ pub(crate) fn write_attribute<W: Write + ?Sized>(
         AttributeValue::Float(value) => write!(buf, " {name}={value}"),
         _ => Ok(()),
     }
+}
+
+/// Escape HTML text for SSR, also encoding `\r` as `&#13;` so the HTML parser's
+/// input stream preprocessing does not normalize `\r\n` or `\r` to `\n` and
+/// desynchronize merged text node lengths during hydration.
+pub(crate) fn write_escaped_html_text<W: Write + ?Sized>(
+    buf: &mut W,
+    text: &str,
+) -> std::fmt::Result {
+    if !text.contains('\r') {
+        return write!(buf, "{}", askama_escape::escape(text, askama_escape::Html));
+    }
+    for (i, part) in text.split('\r').enumerate() {
+        if i > 0 {
+            buf.write_str("&#13;")?;
+        }
+        write!(buf, "{}", askama_escape::escape(part, askama_escape::Html))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn escape_html_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    write_escaped_html_text(&mut out, text).unwrap();
+    out
+}
+
+fn next_rendered_char_is_newline<'a>(
+    remaining_segments: &[Segment],
+    mut dynamic_nodes: impl Iterator<Item = DynamicNodeSlot<'a>>,
+    template: MountedVNode<'a>,
+    dom: &'a VirtualDom,
+    parent_escaped: bool,
+) -> bool {
+    for segment in remaining_segments {
+        match segment {
+            Segment::Node { .. } => {
+                let Some(slot) = dynamic_nodes.next() else {
+                    return false;
+                };
+                if let Some(ch) = leading_char_of_dynamic_node(slot, template, dom) {
+                    return ch == '\n';
+                }
+            }
+            Segment::PreRendered(contents) => {
+                if let Some(ch) = contents.chars().next() {
+                    return ch == '\n';
+                }
+            }
+            Segment::PreRenderedMaybeEscaped {
+                value,
+                renderer_if_escaped,
+            } => {
+                if *renderer_if_escaped == parent_escaped
+                    && let Some(ch) = value.chars().next()
+                {
+                    return ch == '\n';
+                }
+            }
+            Segment::Attr
+            | Segment::StyleMarker { .. }
+            | Segment::InnerHtmlMarker
+            | Segment::CompensateLeadingNewline => return false,
+        }
+    }
+    false
+}
+
+fn leading_char_of_dynamic_node<'a>(
+    slot: DynamicNodeSlot<'a>,
+    template: MountedVNode<'a>,
+    dom: &'a VirtualDom,
+) -> Option<char> {
+    match &*slot {
+        DynamicNode::Text(text) => text.value.chars().next(),
+        DynamicNode::Fragment(_) => {
+            for child in template.mounted_fragment_children(slot, dom) {
+                if let Some(ch) = leading_char_of_vnode(child, dom) {
+                    return Some(ch);
+                }
+            }
+            None
+        }
+        DynamicNode::Component(node) => {
+            let scope = node.mounted_scope(slot, template, dom)?;
+            let root = scope.try_mounted_root_node()?;
+            leading_char_of_vnode(root, dom)
+        }
+    }
+}
+
+fn leading_char_of_vnode<'a>(vnode: MountedVNode<'a>, dom: &'a VirtualDom) -> Option<char> {
+    for child in vnode.vnode().children() {
+        match child {
+            VNodeChild::Text(text) => {
+                if let Some(ch) = text.text().chars().next() {
+                    return Some(ch);
+                }
+            }
+            VNodeChild::Element(_) => return Some('<'),
+            VNodeChild::Dynamic(anchor) => {
+                for slot in anchor.nodes() {
+                    if let Some(ch) = leading_char_of_dynamic_node(slot, vnode, dom) {
+                        return Some(ch);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn write_value_unquoted<W: Write + ?Sized>(
