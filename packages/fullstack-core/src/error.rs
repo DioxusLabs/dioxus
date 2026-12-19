@@ -1,5 +1,3 @@
-use axum_core::response::IntoResponse;
-use futures_util::TryStreamExt;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
@@ -93,26 +91,51 @@ impl ServerFnError {
         }
     }
 
-    /// Create a new server error (status code 500) with a message and details.
-    pub async fn from_axum_response(resp: axum_core::response::Response) -> Self {
+    /// Create a server error from an HTTP response, using the body as the message and the
+    /// response status as the code.
+    pub fn from_http_response<B: AsRef<[u8]>>(resp: http::Response<B>) -> Self {
         let status = resp.status();
-        let message = resp
-            .into_body()
-            .into_data_stream()
-            .try_fold(Vec::new(), |mut acc, chunk| async move {
-                acc.extend_from_slice(&chunk);
-                Ok(acc)
-            })
-            .await
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .unwrap_or_else(|| status.canonical_reason().unwrap_or("").to_string());
+        let message = std::str::from_utf8(resp.body().as_ref())
+            .map(str::to_string)
+            .unwrap_or_else(|_| status.canonical_reason().unwrap_or("").to_string());
 
         ServerFnError::ServerError {
             message,
             code: status.as_u16(),
             details: None,
         }
+    }
+
+    /// Convert this error into an HTTP response with a JSON body of the form
+    /// `{ "error": message, "details": details }`.
+    pub fn into_http_response(self) -> http::Response<String> {
+        let (status, body) = match self {
+            Self::ServerError {
+                message,
+                code,
+                details,
+            } => {
+                let status =
+                    StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+                let body = match details {
+                    Some(details) => serde_json::json!({ "error": message, "details": details }),
+                    None => serde_json::json!({ "error": message }),
+                };
+                (status, body)
+            }
+            other => {
+                let body = serde_json::json!({ "error": other.to_string() });
+                (StatusCode::from(other), body)
+            }
+        };
+
+        let mut resp = http::Response::new(body.to_string());
+        *resp.status_mut() = status;
+        resp.headers_mut().insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/json"),
+        );
+        resp
     }
 }
 
@@ -192,68 +215,6 @@ impl From<HttpError> for ServerFnError {
     }
 }
 
-impl IntoResponse for ServerFnError {
-    fn into_response(self) -> axum_core::response::Response {
-        match self {
-            Self::ServerError {
-                message,
-                code,
-                details,
-            } => {
-                let status =
-                    StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-                let body = if let Some(details) = details {
-                    serde_json::json!({
-                        "error": message,
-                        "details": details,
-                    })
-                } else {
-                    serde_json::json!({
-                        "error": message,
-                    })
-                };
-                let body = axum_core::body::Body::from(
-                    serde_json::to_string(&body)
-                        .unwrap_or_else(|_| "{\"error\":\"Internal Server Error\"}".to_string()),
-                );
-                axum_core::response::Response::builder()
-                    .status(status)
-                    .header("Content-Type", "application/json")
-                    .body(body)
-                    .unwrap_or_else(|_| {
-                        axum_core::response::Response::builder()
-                            .status(StatusCode::INTERNAL_SERVER_ERROR)
-                            .body(axum_core::body::Body::from(
-                                "{\"error\":\"Internal Server Error\"}",
-                            ))
-                            .unwrap()
-                    })
-            }
-            _ => {
-                let status: StatusCode = self.clone().into();
-                let body = axum_core::body::Body::from(
-                    serde_json::json!({
-                        "error": self.to_string(),
-                    })
-                    .to_string(),
-                );
-                axum_core::response::Response::builder()
-                    .status(status)
-                    .header("Content-Type", "application/json")
-                    .body(body)
-                    .unwrap_or_else(|_| {
-                        axum_core::response::Response::builder()
-                            .status(StatusCode::INTERNAL_SERVER_ERROR)
-                            .body(axum_core::body::Body::from(
-                                "{\"error\":\"Internal Server Error\"}",
-                            ))
-                            .unwrap()
-                    })
-            }
-        }
-    }
-}
-
 /// An error type representing issues that can occur while making requests.
 ///
 /// This is made to paper over the reqwest::Error type which we don't want to export here and
@@ -310,5 +271,87 @@ impl RequestError {
             RequestError::Status(_, code) => Some(*code),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_error_into_http_response() {
+        let resp = ServerFnError::ServerError {
+            message: "not found".into(),
+            code: 404,
+            details: Some(serde_json::json!({ "id": 1 })),
+        }
+        .into_http_response();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            resp.headers()[http::header::CONTENT_TYPE],
+            "application/json"
+        );
+        let body: serde_json::Value = serde_json::from_str(resp.body()).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({ "error": "not found", "details": { "id": 1 } })
+        );
+    }
+
+    #[test]
+    fn other_error_into_http_response() {
+        let err = ServerFnError::Deserialization("bad json".into());
+        let message = err.to_string();
+        let resp = err.into_http_response();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            resp.headers()[http::header::CONTENT_TYPE],
+            "application/json"
+        );
+        let body: serde_json::Value = serde_json::from_str(resp.body()).unwrap();
+        assert_eq!(body, serde_json::json!({ "error": message }));
+    }
+
+    #[test]
+    fn invalid_code_into_http_response() {
+        let resp = ServerFnError::ServerError {
+            message: "oops".into(),
+            code: 1000,
+            details: None,
+        }
+        .into_http_response();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn from_http_response() {
+        let resp = http::Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .body("missing field")
+            .unwrap();
+        assert_eq!(
+            ServerFnError::from_http_response(resp),
+            ServerFnError::ServerError {
+                message: "missing field".into(),
+                code: 400,
+                details: None,
+            }
+        );
+    }
+
+    #[test]
+    fn from_http_response_invalid_utf8() {
+        let resp = http::Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .body(vec![0xff, 0xfe])
+            .unwrap();
+        assert_eq!(
+            ServerFnError::from_http_response(resp),
+            ServerFnError::ServerError {
+                message: "Unauthorized".into(),
+                code: 401,
+                details: None,
+            }
+        );
     }
 }
