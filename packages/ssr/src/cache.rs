@@ -88,9 +88,19 @@ impl EscapeText {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct CachedAttribute {
+    pub name: &'static str,
+    pub namespace: Option<&'static str>,
+    pub html: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Segment {
-    /// A marker for where to insert the next dynamic attribute slot.
-    Attr,
+    /// Resolve this element's defaults against its runtime attributes on each render.
+    Attrs {
+        defaults: Box<[CachedAttribute]>,
+        slot_count: usize,
+    },
     /// A marker for where to insert the next dynamic node slot.
     Node { escape_text: EscapeText },
     /// Text that we know is static in the template that is pre-rendered
@@ -182,32 +192,40 @@ fn from_template_element(
     let mut styles = Vec::new();
     // we need to collect the inner html and write it at the end
     let mut inner_html = None;
+    let slot_count = element
+        .dynamic_anchors()
+        .map(|anchor| anchor.attrs().len())
+        .sum();
+    let has_dyn_attrs = slot_count != 0;
+    let mut defaults = Vec::new();
     for (name, value, namespace) in element.static_attributes() {
-        let name = ssr_attr_name(name);
+        let html_name = ssr_attr_name(name);
         if name == "dangerous_inner_html" {
             inner_html = Some(value);
         } else if let Some("style") = namespace {
-            styles.push((name, value));
-        } else if BOOL_ATTRS.contains(&name) {
-            if str_truthy(value) {
-                write!(
-                    chain,
-                    " {name}=\"{}\"",
-                    askama_escape::escape(value, askama_escape::Html)
-                )?;
+            styles.push((html_name, value));
+        } else if !BOOL_ATTRS.contains(&html_name) || str_truthy(value) {
+            let value = askama_escape::escape(value, askama_escape::Html);
+            if has_dyn_attrs {
+                defaults.push(CachedAttribute {
+                    name,
+                    namespace,
+                    html: format!(" {html_name}=\"{value}\""),
+                });
+            } else {
+                write!(chain, " {html_name}=\"{value}\"")?;
             }
-        } else {
-            write!(
-                chain,
-                " {name}=\"{}\"",
-                askama_escape::escape(value, askama_escape::Html)
-            )?;
         }
     }
 
     // Dynamic attrs require style and inner-html placeholders even if those
     // dynamic attrs are not style or inner-html themselves.
-    let has_dyn_attrs = emit_dynamic_attrs(element, chain);
+    if has_dyn_attrs {
+        *chain += Segment::Attrs {
+            defaults: defaults.into_boxed_slice(),
+            slot_count,
+        };
+    }
 
     // write the styles
     if !styles.is_empty() {
@@ -298,17 +316,6 @@ fn from_template_text(
         }
     }
     Ok(())
-}
-
-fn emit_dynamic_attrs(element: StaticElement<'_>, chain: &mut StringChain) -> bool {
-    let mut has_dyn_attrs = false;
-    for anchor in element.dynamic_anchors() {
-        for _ in anchor.attrs() {
-            *chain += Segment::Attr;
-            has_dyn_attrs = true;
-        }
-    }
-    has_dyn_attrs
 }
 
 /// Whether `element` is a "raw text" element (`pre`, `textarea`, `listing`)
