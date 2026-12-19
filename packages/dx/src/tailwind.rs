@@ -1,10 +1,10 @@
-use crate::{CliSettings, Result, Workspace};
+use crate::{CliSettings, Result, TraceSrc, Workspace};
 use anyhow::{Context, anyhow};
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
 };
-use tokio::process::Command;
+use tokio::{io::AsyncBufReadExt, process::Command};
 
 #[derive(Debug)]
 pub(crate) struct TailwindCli {
@@ -66,6 +66,20 @@ impl TailwindCli {
             // the tw watcher blocks on stdin, and `.wait()` will drop stdin
             // unfortunately the tw watcher just deadlocks in this case, so we take the stdin manually
             let mut proc = tailwind.run(&manifest_dir, input_path, output_path, true)?;
+            let stderr = proc.stderr.take();
+
+            if let Some(stderr) = stderr {
+                tokio::spawn(async move {
+                    let mut lines = tokio::io::BufReader::new(stderr).lines();
+                    while let Some(line) = lines.next_line().await? {
+                        if !line.starts_with("Done in ") {
+                            tracing::error!(dx_src = ?TraceSrc::Dev, "{line}");
+                        }
+                    }
+                    Ok::<(), std::io::Error>(())
+                });
+            }
+
             let stdin = proc.stdin.take();
             proc.wait().await?;
             drop(stdin);
@@ -151,7 +165,7 @@ impl TailwindCli {
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
 
         Ok(proc)
