@@ -8,6 +8,8 @@ members = [
     "packages/oracle",
     "packages/fuzz",
     "packages/dx",
+    "packages/dx-asset-optimizer",
+    "packages/dx-bundler",
     "packages/cli-config",
     "packages/dx-env",
     "packages/cli-telemetry",
@@ -26,6 +28,7 @@ members = [
     "packages/interpreter",
     "packages/liveview",
     "packages/autofmt",
+    "packages/check",
     "packages/devtools-types",
     "packages/devtools",
     "packages/document",
@@ -150,6 +153,7 @@ dioxus-desktop = { path = "packages/desktop", version = "=0.8.0-alpha.4", defaul
 dioxus-interpreter-js = { path = "packages/interpreter", version = "=0.8.0-alpha.4" }
 dioxus-liveview = { path = "packages/liveview", version = "=0.8.0-alpha.4" }
 dioxus-autofmt = { path = "packages/autofmt", version = "=0.8.0-alpha.4" }
+dioxus-check = { path = "packages/check", version = "=0.8.0-alpha.4" }
 dioxus-rsx = { path = "packages/rsx", version = "=0.8.0-alpha.4" }
 dioxus-rsx-hotreload = { path = "packages/rsx-hotreload", version = "=0.8.0-alpha.4" }
 dioxus-rsx-rosetta = { path = "packages/rsx-rosetta", version = "=0.8.0-alpha.4" }
@@ -175,6 +179,8 @@ lazy-js-bundle = { path = "packages/lazy-js-bundle", version = "=0.8.0-alpha.4" 
 
 # cli
 dioxus-cli-telemetry = { path = "packages/cli-telemetry", version = "=0.8.0-alpha.4" }
+dx-asset-optimizer = { path = "packages/dx-asset-optimizer", version = "=0.8.0-alpha.4" }
+dx-bundler = { path = "packages/dx-bundler", version = "=0.8.0-alpha.4" }
 dx-env = { path = "packages/dx-env", version = "=0.8.0-alpha.4" }
 dioxus-cli-config = { path = "packages/cli-config", version = "=0.8.0-alpha.4" }
 
@@ -204,12 +210,12 @@ const-serialize-macro = { path = "packages/const-serialize-macro", version = "=0
 warnings = { version = "0.2.1" }
 
 # blitz / native
-blitz-dom = { version = "=0.3.0-beta.7", default-features = false }
-blitz-net = { version = "=0.3.0-beta.7" }
-blitz-html = { version = "=0.3.0-beta.7" }
-blitz-paint = { version = "=0.3.0-beta.7" }
-blitz-traits = { version = "=0.3.0-beta.7" }
-blitz-shell = { version = "=0.3.0-beta.7", default-features = false }
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false }
+blitz-net = { version = "=0.3.0-beta.8" }
+blitz-html = { version = "=0.3.0-beta.8" }
+blitz-paint = { version = "=0.3.0-beta.8" }
+blitz-traits = { version = "=0.3.0-beta.8" }
+blitz-shell = { version = "=0.3.0-beta.8", default-features = false }
 peniko = { version = "0.6.1", default-features = false }
 anyrender = { version = "0.16.0" }
 anyrender_vello = { version = "0.17.0" }

@@ -29,7 +29,7 @@ writing-mode = ["blitz-dom/writing-mode", "dioxus-native-dom/writing-mode"]
 # Shell Features
 file-dialog = ["blitz-shell/file-dialog"]
 accessibility = ["blitz-shell/accessibility", "blitz-dom/accessibility"]
-data-uri = ["blitz-shell/data-uri"]
+data-uri = ["blitz-traits/data-uri"]
 
 # Renderer features
 vello = ["dep:anyrender_vello", "dep:wgpu_context"]
@@ -76,7 +76,7 @@ blitz-html = { workspace = true, optional = true }
 blitz-net = { workspace = true, optional = true }
 blitz-paint = { workspace = true, optional = true, features = ["custom-widget"] }
 blitz-traits = { workspace = true }
-blitz-shell = { workspace = true }
+blitz-shell = { workspace = true, features = ["winit"] }
 
 # AnyRender dependencies
 anyrender = { workspace = true }
@@ -112,6 +112,7 @@ keyboard-types = { workspace = true }
 
 # IO & Networking
 tokio = { workspace = true, features = ["rt"], optional = true }
+url = { workspace = true }
 webbrowser = { workspace = true }
 
 # Other dependencies

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 
-use crate::opt::file::process_file_to;
+use crate::file::process_file_to;
 
 /// Process a folder, optimizing and copying all assets into the output folder
 pub fn process_folder(

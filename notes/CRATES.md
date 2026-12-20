@@ -91,13 +91,14 @@ Renderers, fullstack, and the `dioxus` umbrella that ties them together with `la
 | `fullstack-macro` | `dioxus-fullstack-macro` | The server-function macros. |
 | `fullstack-server` | `dioxus-server` | Server side of fullstack on Axum: SSR with streaming and hydration, server-function routing, incremental static generation. |
 
-## CLI (10 crates)
+## CLI (12 crates)
 
 `dx` and the crates only it (or its tooling) uses. Nothing in the stack above depends on these.
 
 | Directory | Crate | What it is |
 | --- | --- | --- |
 | `dx` | `dioxus-cli` | The `dx` binary: create, build, bundle, `serve` (devserver, hot-reload, subsecond), translate, components. |
+| `dx-asset-optimizer` | `dx-asset-optimizer` | Asset processing, hashing, and manifest types for the Dioxus CLI. |
 | `cli-telemetry` | `dioxus-cli-telemetry` | Anonymous CLI telemetry event types and their wire format. |
 | `dx-wire-format` | `dx-wire-format` | `dx`'s structured (JSON) output: build stages, artifacts and messages for tools driving `dx`. |
 | `depinfo` | `depinfo` | Parser for rustc's `.d` dep-info files, used for hot-reload dependency tracking. |
@@ -105,6 +106,7 @@ Renderers, fullstack, and the `dioxus` umbrella that ties them together with `la
 | `wasm-split/wasm-split-cli` | `wasm-split-cli` | Splits a WASM binary into lazily loaded chunks at the `#[wasm_split]` points; used by `dx` when building for web. |
 | `wasm-split/wasm-used` | `wasm-used` | A walrus `Used` analysis that records why items are kept, for debugging wasm-split output. |
 | `autofmt` | `dioxus-autofmt` | Formatter for `rsx!` (`dx fmt` and the editor extension). |
+| `check` | `dioxus-check` | Static analysis of Dioxus Rust source files (`dx check`). |
 | `rsx-rosetta` | `dioxus-rsx-rosetta` | Converts HTML to RSX (`dx translate`). |
 | `extension` | `dioxus-ext` | The VS Code extension (TypeScript) plus its WASM helper crate for formatting and HTML-to-RSX. Not published. |
 
