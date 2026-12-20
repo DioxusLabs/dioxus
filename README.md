@@ -60,6 +60,8 @@
     <a href="https://github.com/DioxusLabs/dioxus/blob/main/notes/translations/tr-tr"> Türkçe </a>
     <span> | </span>
     <a href="https://github.com/DioxusLabs/dioxus/blob/main/notes/translations/ko-kr"> 한국어 </a>
+    <span> | </span>
+    <a href="https://github.com/DioxusLabs/dioxus/blob/main/notes/translations/ar-eg/README.md"> العربية </a>
   </h3>
 </div>
 <br>
