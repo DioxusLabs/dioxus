@@ -556,14 +556,13 @@ export class NativeInterpreter extends JSChannel_ {
 
     contents.files = { files: file_contents };
 
-    const message = this.sendSerializedEvent({
+    // sendSerializedEvent sends the event itself in liveview.
+    this.sendSerializedEvent({
       name: name,
       element: realId,
       data: contents,
       bubbles,
     });
-
-    this.ipc.postMessage(message);
   }
 }
 
