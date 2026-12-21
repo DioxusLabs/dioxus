@@ -226,6 +226,9 @@ wgpu_context = { version = "0.11.0" }
 wgpu = { version = "30.0.1" }
 vello = "0.12.1"
 winit = { version = "=0.31.0-beta.5" }
+winit-core = { version = "=0.31.0-beta.5" }
+dpi = "0.1.2"
+raw-window-handle = { version = "0.6.2", features = ["std"] }
 atomic_refcell = "0.1.13"
 
 # a fork of pretty please for tests - let's get off of this if we can!
