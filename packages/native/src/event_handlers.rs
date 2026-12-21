@@ -1,7 +1,7 @@
 use slotmap::{DefaultKey, Key, KeyData, SlotMap};
 use std::cell::RefCell;
 use std::rc::Rc;
-use winit::{event::WindowEvent, event_loop::ActiveEventLoop, window::WindowId};
+use winit_core::{event::WindowEvent, event_loop::ActiveEventLoop, window::WindowId};
 
 /// The unique identifier of a window event handler. This can be used to later remove the handler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
