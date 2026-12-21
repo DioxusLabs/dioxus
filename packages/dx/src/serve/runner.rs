@@ -1058,6 +1058,7 @@ impl AppServer {
             BuildId::SECONDARY => {
                 if let Some(server) = self.server.as_mut() {
                     server.aslr_reference = aslr_reference;
+                    server.pid = pid;
                 }
             }
             _ => {}

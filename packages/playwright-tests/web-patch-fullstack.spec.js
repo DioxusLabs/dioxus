@@ -23,6 +23,15 @@ test("button click", async ({ page }) => {
   );
   fs.writeFileSync(stylePath, styleContent);
 
+  // Both patches are broadcast on the devtools socket. Only the native server has a PID.
+  const patchPids = new Map();
+  page.on("websocket", (socket) => {
+    if (new URL(socket.url()).pathname !== "/_dioxus") return;
+    socket.on("framereceived", ({ payload }) => {
+      const patch = JSON.parse(payload.toString()).HotReload;
+      if (patch?.jump_table) patchPids.set(patch.for_build_id, patch.for_pid);
+    });
+  });
   await page.goto("http://localhost:9981");
 
 
@@ -65,6 +74,8 @@ test("button click", async ({ page }) => {
 
   // Wait for the page to update and show the new text.
   await expect(main).toContainText("Click button! Count: 1", hotPatchTimeout);
+  expect(patchPids.get(1)).toBeGreaterThan(0);
+  expect(patchPids.get(0)).toBeNull();
 
   // Now click the button again.
   await button.click();
