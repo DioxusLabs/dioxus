@@ -10,7 +10,7 @@ homepage = "https://dioxuslabs.com/learn/0.7/getting_started"
 keywords = ["dom", "ui", "gui", "react"]
 
 [features]
-default = ["accessibility", "hot-reload", "net", "html", "svg", "system-fonts", "file-dialog", "vello-gpu", "woff", "text-transform-icu", "apple-font-embolden"]
+default = ["winit", "accessibility", "hot-reload", "net", "html", "svg", "system-fonts", "file-dialog", "vello-gpu", "woff", "text-transform-icu", "apple-font-embolden"]
 prelude = ["dep:dioxus-vdom-macro", "dep:dioxus-hooks", "dep:dioxus-stores", "dep:manganis", "dioxus-vdom/manganis_08"]
 
 # DOM features
@@ -29,6 +29,9 @@ writing-mode = ["blitz-dom/writing-mode", "dioxus-native-dom/writing-mode"]
 # Shell Features
 file-dialog = ["blitz-shell/file-dialog"]
 accessibility = ["blitz-shell/accessibility", "blitz-dom/accessibility"]
+# Use `winit` (and, on Android, `android-activity`) for the event loop and windows. Currently
+# required, as there is no other source of an event loop.
+winit = ["dep:winit", "dep:android-activity", "blitz-shell/winit"]
 data-uri = ["blitz-traits/data-uri"]
 
 # Renderer features
@@ -76,7 +79,7 @@ blitz-html = { workspace = true, optional = true }
 blitz-net = { workspace = true, optional = true }
 blitz-paint = { workspace = true, optional = true, features = ["custom-widget"] }
 blitz-traits = { workspace = true }
-blitz-shell = { workspace = true, features = ["winit"] }
+blitz-shell = { workspace = true }
 
 # AnyRender dependencies
 anyrender = { workspace = true }
@@ -107,7 +110,10 @@ dioxus-vdom-macro = { workspace = true, optional = true }
 manganis = { workspace = true, optional = true }
 
 # Windowing & Input
-winit = { workspace = true }
+winit = { workspace = true, optional = true }
+winit-core = { workspace = true }
+dpi = { workspace = true }
+raw-window-handle = { workspace = true }
 keyboard-types = { workspace = true }
 
 # IO & Networking
@@ -128,7 +134,7 @@ anyrender_vello_gpu = { workspace = true, optional = true, features = ["webgl"] 
 tokio = { workspace = true, features = ["rt-multi-thread"], optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
-android-activity = { version = "0.6", default-features = false }
+android-activity = { version = "0.6", default-features = false, optional = true }
 
 [target.'cfg(all(target_os = "ios", target_abi = "sim"))'.dependencies]
 anyrender_vello_cpu = { workspace = true, features = ["pixels_window_renderer"]}

@@ -38,14 +38,14 @@ pub use anyrender::CompositeAlphaMode;
 #[doc(inline)]
 pub use peniko::Color;
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "winit"))]
 #[cfg_attr(docsrs, doc(cfg(target_os = "android")))]
 /// Set the current [`AndroidApp`](android_activity::AndroidApp).
 pub fn set_android_app(app: android_activity::AndroidApp) {
     blitz_shell::set_android_app(app);
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "winit"))]
 #[cfg_attr(docsrs, doc(cfg(target_os = "android")))]
 /// Get the current [`AndroidApp`](android_activity::AndroidApp).
 /// This will panic if the android activity has not been setup with [`set_android_app`].
@@ -53,7 +53,7 @@ pub fn current_android_app() -> android_activity::AndroidApp {
     blitz_shell::current_android_app()
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "winit"))]
 #[cfg_attr(docsrs, doc(cfg(target_os = "android")))]
 pub use android_activity::AndroidApp;
 
@@ -67,22 +67,24 @@ use blitz_dom::StyleThreading;
 pub use blitz_dom::{FontContext, Widget, build_single_font_ctx};
 pub use color_scheme::{ColorScheme, set_color_scheme, use_color_scheme};
 pub use config::Config;
+pub use dpi::{LogicalSize, PhysicalSize};
 pub use event_handlers::WinitEventHandlerId;
 pub use hooks::{use_back_button, use_window_event};
 pub use shortcut::KeyboardShortcut;
+#[cfg(feature = "winit")]
 pub use winit;
-pub use winit::dpi::{LogicalSize, PhysicalSize};
-pub use winit::window::WindowAttributes;
+/// Without `winit`, the types that it re-exports from `winit-core` are still available.
+#[cfg(not(feature = "winit"))]
+pub use winit_core as winit;
+pub use winit_core::window::WindowAttributes;
 
 use blitz_shell::{BlitzShellEvent, BlitzShellProxy, WindowConfig, create_default_event_loop};
 use dioxus_vdom::{ComponentFunction, Element, VirtualDom, consume_context, use_hook};
 use link_handler::DioxusNativeNavigationProvider;
+use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 use std::any::Any;
 use std::sync::Arc;
-use winit::{
-    raw_window_handle::{HasWindowHandle as _, RawWindowHandle},
-    window::Window,
-};
+use winit_core::window::Window;
 
 pub fn use_window() -> Arc<dyn Window> {
     use_hook(consume_context::<Arc<dyn Window>>)

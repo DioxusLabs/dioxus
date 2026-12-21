@@ -3727,10 +3727,12 @@ dependencies = [
  "dioxus-stores",
  "dioxus-vdom",
  "dioxus-vdom-macro",
+ "dpi",
  "futures-util",
  "keyboard-types",
  "manganis",
  "peniko",
+ "raw-window-handle 0.6.2",
  "slotmap",
  "tokio",
  "tracing",
@@ -3738,6 +3740,7 @@ dependencies = [
  "webbrowser",
  "wgpu_context",
  "winit",
+ "winit-core",
 ]
 
 [[package]]

@@ -4,10 +4,10 @@ use dioxus_signals::Signal;
 use dioxus_vdom::{ScopeId, provide_context, try_consume_context};
 use std::rc::Rc;
 use std::sync::Arc;
-use winit::application::ApplicationHandler;
-use winit::event::{StartCause, WindowEvent};
-use winit::event_loop::ActiveEventLoop;
-use winit::window::WindowId;
+use winit_core::application::ApplicationHandler;
+use winit_core::event::{StartCause, WindowEvent};
+use winit_core::event_loop::ActiveEventLoop;
+use winit_core::window::WindowId;
 
 #[cfg(target_os = "macos")]
 use winit::platform::macos::ApplicationHandlerExtMacOS;
@@ -20,7 +20,7 @@ use crate::event_handlers::WindowEventHandlers;
 use crate::history::DioxusNativeHistory;
 use crate::{BlitzShellEvent, DioxusDocument, WindowConfig, contexts::DioxusNativeDocument};
 #[cfg(feature = "devtools")]
-use winit::keyboard::{ModifiersState, PhysicalKey};
+use winit_core::keyboard::{ModifiersState, PhysicalKey};
 
 /// Dioxus-native specific event type
 pub enum DioxusNativeEvent {

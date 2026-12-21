@@ -1,4 +1,4 @@
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit_core::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 
 /// A keyboard shortcut: a key pressed with exactly the given modifiers.
 ///
