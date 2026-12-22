@@ -193,7 +193,7 @@
 //! ## Extra links
 //! - xbuild: <https://github.com/rust-mobile/xbuild/blob/master/xbuild/src/command/build.rs>
 
-use super::HotpatchModuleCache;
+use super::{HotpatchModuleCache, android_host::ActiveAndroidHosts};
 use crate::WorkspaceRustcArgs;
 use crate::{
     AndroidTools, BuildContext, BuildId, BundleFormat, DX_RUSTC_WRAPPER_ENV_VAR, DioxusConfig,
@@ -246,6 +246,8 @@ pub(crate) struct BuildRequest {
     pub(crate) profile: String,
     pub(crate) release: bool,
     pub(crate) bundle: BundleFormat,
+    /// The renderer explicitly requested by the user, if any.
+    pub(crate) renderer: Option<Renderer>,
     pub(crate) triple: Triple,
     pub(crate) device_name: Option<String>,
     pub(crate) should_codesign: bool,
@@ -334,6 +336,7 @@ pub struct BuildArtifacts {
     pub(crate) patch_cache: Option<Arc<HotpatchModuleCache>>,
     pub(crate) depinfo: RustcDepInfo,
     pub(crate) build_id: BuildId,
+    pub(crate) android_hosts: ActiveAndroidHosts,
 }
 
 impl BuildRequest {
@@ -890,6 +893,7 @@ impl BuildRequest {
         Ok(Self {
             features,
             bundle,
+            renderer: args.renderer,
             all_features,
             crate_package,
             crate_target,
@@ -995,7 +999,7 @@ impl BuildRequest {
                     .context("Failed to write assets")?;
 
                 ctx.profile_phase("Writing metadata");
-                self.write_metadata()
+                self.write_metadata(&artifacts)
                     .await
                     .context("Failed to write metadata")?;
 
@@ -1061,6 +1065,7 @@ impl BuildRequest {
         let mut stderr = stderr.lines();
         let mut units_compiled = 0;
         let mut emitting_error = false;
+        let mut android_hosts = ActiveAndroidHosts::default();
 
         loop {
             use cargo_metadata::Message;
@@ -1139,6 +1144,7 @@ impl BuildRequest {
                         target_name,
                         artifact.fresh,
                     );
+                    android_hosts.record(&artifact);
                     output_location = artifact.executable.map(Into::into);
                 }
 
@@ -1209,6 +1215,7 @@ impl BuildRequest {
             root_dir: self.root_dir(),
             patch_cache: None,
             build_id: ctx.build_id,
+            android_hosts,
         })
     }
 
@@ -2013,7 +2020,7 @@ impl BuildRequest {
     }
 
     /// todo(jon): use handlebars templates instead of these prebaked templates
-    async fn write_metadata(&self) -> Result<()> {
+    async fn write_metadata(&self, artifacts: &BuildArtifacts) -> Result<()> {
         // write the Info.plist file
         match self.bundle {
             BundleFormat::MacOS => {
@@ -2028,9 +2035,8 @@ impl BuildRequest {
                 std::fs::write(dest, plist)?;
             }
 
-            // AndroidManifest.xml
-            // er.... maybe even all the kotlin/java/gradle stuff?
-            BundleFormat::Android => {}
+            // The rest of the Android project is written by `build_android_app_dir`
+            BundleFormat::Android => self.write_android_activity(&artifacts.android_hosts)?,
 
             // Probably some custom format or a plist file (haha)
             // When we do the proper bundle, we'll need to do something with wix templates, I think?

@@ -1,0 +1,37 @@
+package dev.dioxus.main
+
+import android.app.NativeActivity
+import android.os.Bundle
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+
+typealias BuildConfig = {{application_id}}.BuildConfig
+
+class MainActivity : NativeActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Wait until Android has finished building the layout before searching it.
+        window.decorView.post {
+            findNativeSurfaceView(window.decorView)?.apply {
+                isFocusable = true
+                isFocusableInTouchMode = true
+                requestFocus()
+            }
+        }
+    }
+
+    // Traverse the whole tree, since manufacturers can wrap the surface in extra views.
+    private fun findNativeSurfaceView(view: View): View? {
+        if (view is SurfaceView) return view
+
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val found = findNativeSurfaceView(view.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+}
