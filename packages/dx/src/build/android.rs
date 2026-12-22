@@ -58,7 +58,7 @@
 //! ```
 //! Notice that we *could* feasibly build this ourselves :)
 
-use super::android_host::{ActiveAndroidHosts, AndroidHost};
+use super::android_host::{ActiveAndroidHosts, AndroidHost, JitpackLibrary};
 use crate::BuildRequest;
 use crate::{BuildContext, Result};
 use anyhow::{Context, bail};
@@ -975,6 +975,8 @@ impl BuildRequest {
 
     /// Generate the `MainActivity` that matches the crate hosting the app, unless the user provided one.
     pub(crate) fn write_android_activity(&self, hosts: &ActiveAndroidHosts) -> Result<()> {
+        self.add_java_libraries(hosts)?;
+
         if self.config.application.android_main_activity.is_some() {
             // A custom activity may not need the library, so don't fail the build without it
             match hosts.game_activity_version() {
@@ -997,17 +999,57 @@ impl BuildRequest {
                 self.add_games_activity_dependency(version)?;
                 include_str!("../../assets/android/GameMainActivity.kt.hbs")
             }
+            AndroidHost::WinitView => {
+                include_str!("../../assets/android/WinitMainActivity.kt.hbs")
+            }
         };
 
         let main_activity = handlebars::Handlebars::new().render_template(
             template,
-            &serde_json::json!({ "application_id": self.bundle_identifier() }),
+            &serde_json::json!({
+                "application_id": self.bundle_identifier(),
+                "lib_name": self.android_lib_name(),
+            }),
         )?;
         std::fs::write(
             self.wry_android_kotlin_files_out_dir()
                 .join("MainActivity.kt"),
             main_activity,
         )?;
+
+        Ok(())
+    }
+
+    /// Add the Java libraries that match the Rust view crates, unless the user already lists them.
+    fn add_java_libraries(&self, hosts: &ActiveAndroidHosts) -> Result<()> {
+        let lockfile = self.workspace_dir().join("Cargo.lock");
+        let lockfile = std::fs::read_to_string(&lockfile)
+            .with_context(|| format!("Failed to read {}", lockfile.display()))?;
+
+        for library in hosts.java_libraries(&lockfile) {
+            let JitpackLibrary { module, version } = match library {
+                Ok(library) => library,
+                Err(err) => {
+                    tracing::warn!("{err:#}");
+                    continue;
+                }
+            };
+
+            let listed = self
+                .config
+                .android
+                .gradle_dependencies
+                .iter()
+                .any(|dependency| dependency.starts_with(&format!("{module}:")));
+            if !listed {
+                // `!!` makes the version strict, so that it replaces any version that another
+                // library asks for
+                self.ensure_gradle_dependency(
+                    &self.root_dir().join("app").join("build.gradle.kts"),
+                    &format!("implementation(\"{module}:{version}!!\")"),
+                )?;
+            }
+        }
 
         Ok(())
     }
