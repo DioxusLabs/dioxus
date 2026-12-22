@@ -108,7 +108,7 @@ impl<Args> PartialEq for UseDebounce<Args> {
 ///     // Create a two second debounce that uses some async/await.
 ///     let mut debounce = use_debounce(Duration::from_secs(2), |_| async {
 ///         println!("debounce called!");
-///         tokio::time::sleep(Duration::from_secs(2)).await;
+///         dioxus_timers::sleep(Duration::from_secs(2)).await;
 ///         println!("after async");
 ///     });
 ///

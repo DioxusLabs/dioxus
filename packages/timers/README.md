@@ -7,7 +7,7 @@ Cross-platform timers and timer hooks for Dioxus apps:
 - `use_debounce`: run a callback after a delay, restarting the delay on every call
 - `sleep`: an async sleep that works on every platform
 
-On wasm targets these use browser timers (`gloo-timers`); everywhere else they use `tokio::time`, so they must be polled inside a tokio runtime.
+On wasm targets these use browser timers (`gloo-timers`). On native targets they use `futures-timer` by default and do not require a Tokio runtime. Enable the `dioxus-timers/tokio` feature to use `tokio::time` on native; timers must then be polled inside an entered Tokio runtime with time enabled.
 
 ## Usage
 

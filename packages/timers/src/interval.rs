@@ -34,6 +34,10 @@ impl UseInterval {
 
 /// Repeatedly call a function at a specific interval.
 ///
+/// By default and on wasm, the first call waits one period and each subsequent
+/// call waits another period. With the `tokio` feature on native targets, the
+/// first call is immediate and missed ticks are delivered in a burst.
+///
 /// Intervals are cancelable with the [`UseInterval::cancel`] method.
 ///
 /// # Examples
@@ -93,7 +97,7 @@ impl UseInterval {
 ///     use_interval(Duration::from_secs(1), move |()| async move {
 ///         time_elapsed += 1;
 ///         // Pretend we're doing some async work.
-///         tokio::time::sleep(Duration::from_secs(1)).await;
+///         dioxus_timers::sleep(Duration::from_secs(1)).await;
 ///         println!("Done!");
 ///     });
 ///
@@ -110,17 +114,15 @@ pub fn use_interval<MaybeAsync: SpawnIfAsync<Marker>, Marker>(
         let callback = Callback::new(callback);
 
         let task = spawn(async move {
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(all(not(target_family = "wasm"), feature = "tokio"))]
             let mut interval = tokio::time::interval(period);
 
             loop {
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(all(not(target_family = "wasm"), feature = "tokio"))]
                 interval.tick().await;
 
-                #[cfg(target_family = "wasm")]
-                {
-                    gloo_timers::future::sleep(period).await;
-                }
+                #[cfg(any(target_family = "wasm", not(feature = "tokio")))]
+                crate::sleep(period).await;
 
                 callback.call(());
             }

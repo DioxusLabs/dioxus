@@ -23,11 +23,7 @@ impl<Args> UseTimeout<Args> {
         let duration = self.duration;
 
         let handle = spawn(async move {
-            #[cfg(not(target_family = "wasm"))]
-            tokio::time::sleep(duration).await;
-
-            #[cfg(target_family = "wasm")]
-            gloo_timers::future::sleep(duration).await;
+            crate::sleep(duration).await;
 
             // If this errors then the timeout was likely dropped.
             let _ = sender.send(args).await;
@@ -147,7 +143,7 @@ impl TimeoutHandle {
 ///     // We use an async sleep to wait an even longer duration after the timeout is called.
 ///     let timeout = use_timeout(Duration::from_secs(2), |()| async {
 ///         println!("Timeout after two total seconds.");
-///         tokio::time::sleep(Duration::from_secs(2)).await;
+///         dioxus_timers::sleep(Duration::from_secs(2)).await;
 ///         println!("Timeout after four total seconds.");
 ///     });
 ///
