@@ -182,7 +182,7 @@ impl BuildRequest {
             version: self.crate_version(),
             android_bundle: self.config.bundle.android.clone(),
             min_sdk: self.config.android.min_sdk.unwrap_or(24),
-            target_sdk: self.config.android.target_sdk.unwrap_or(34),
+            target_sdk: self.config.android.target_sdk.unwrap_or(36),
             compile_sdk: self.config.android.compile_sdk.unwrap_or(37),
             permissions,
             features,
