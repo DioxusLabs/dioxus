@@ -41,7 +41,10 @@ fn process_file_minimal(
     esbuild_path: Option<&Path>,
 ) -> anyhow::Result<()> {
     process_file_to(
-        &manganis_core::AssetOptions::builder().into_asset_options(),
+        // The hash is in the name of the folder, not in the names of the files inside it
+        &manganis_core::AssetOptions::builder()
+            .with_hash_suffix(false)
+            .into_asset_options(),
         input_path,
         output_path,
         esbuild_path,
