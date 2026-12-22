@@ -10,6 +10,7 @@
 
 // Platform-specific build code
 mod android;
+mod android_host;
 mod apple;
 mod web;
 mod windows;
