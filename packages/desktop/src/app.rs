@@ -12,7 +12,6 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
-    time::Duration,
 };
 use tao::{
     dpi::PhysicalSize,
@@ -35,6 +34,7 @@ pub(crate) struct App {
     pub(crate) disable_dma_buf_on_wayland: bool,
     pub(crate) webviews: HashMap<WindowId, WebviewInstance>,
     pub(crate) float_all: bool,
+    #[cfg(any(debug_assertions, feature = "devtools"))]
     pub(crate) show_devtools: bool,
     pub(crate) tray_icon_show_window_on_click: bool,
 
@@ -71,6 +71,7 @@ impl App {
             control_flow: ControlFlow::Wait,
             unmounted_dom: Cell::new(Some(virtual_dom)),
             float_all: false,
+            #[cfg(any(debug_assertions, feature = "devtools"))]
             show_devtools: false,
             tray_icon_show_window_on_click,
             cfg: Cell::new(Some(cfg)),
@@ -137,6 +138,7 @@ impl App {
                 }
                 self.float_all = !self.float_all;
             }
+            #[cfg(any(debug_assertions, feature = "devtools"))]
             "dioxus-toggle-dev-tools" => {
                 self.show_devtools = !self.show_devtools;
                 for webview in self.webviews.values() {
@@ -403,7 +405,7 @@ impl App {
         header_text: &str,
         message: &str,
         level: &str,
-        duration: Duration,
+        duration: std::time::Duration,
         after_reload: bool,
     ) {
         for webview in self.webviews.values() {
