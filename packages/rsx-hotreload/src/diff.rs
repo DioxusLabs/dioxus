@@ -698,12 +698,14 @@ impl HotReloadResult {
                     if matches!(a.name, AttributeName::Spread(_)) {
                         return false;
                     }
-                    if a.value != attribute.value {
+                    if a.value != attribute.value || a.modifiers != attribute.modifiers {
                         return false;
                     }
                     // The type of event handlers is influenced by the event name, so te cannot hot reload between different event
                     // names
-                    if matches!(a.value, AttributeValue::EventTokens(_)) && a.name != attribute.name
+                    if (matches!(a.value, AttributeValue::EventTokens(_))
+                        || !a.modifiers.is_empty())
+                        && a.name != attribute.name
                     {
                         return false;
                     }

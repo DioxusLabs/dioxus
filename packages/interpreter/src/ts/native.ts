@@ -155,8 +155,8 @@ export class NativeInterpreter extends JSChannel_ {
     this.ipc = window.ipc;
 
     // make sure we pass the handler to the base interpreter
-    const handler: EventListener = (event) =>
-      this.handleEvent(event, event.type, event.bubbles);
+    const handler = (event: Event, capture: boolean) =>
+      this.handleEvent(event, event.type, event.bubbles, capture);
 
     super.initialize(root, handler);
   }
@@ -364,7 +364,7 @@ export class NativeInterpreter extends JSChannel_ {
     }
   }
 
-  handleEvent(event: Event, name: string, bubbles: boolean) {
+  handleEvent(event: Event, name: string, bubbles: boolean, capture: boolean) {
     const target = event.target!;
     const element = getTargetId(target)!;
     const contents = serializeEvent(event, target);
@@ -376,6 +376,8 @@ export class NativeInterpreter extends JSChannel_ {
       data: contents,
       element,
       bubbles,
+      capture,
+      defaultPrevented: event.defaultPrevented,
     };
 
     // liveview does not have synchronous event handling, so we need to send the event to the host
@@ -385,7 +387,7 @@ export class NativeInterpreter extends JSChannel_ {
       (event.type === "change" || event.type === "input")
     ) {
       if (target.getAttribute("type") === "file") {
-        this.readFiles(target, contents, bubbles, element, name);
+        this.readFiles(target, contents, bubbles, element, name, capture);
         return;
       }
     }
@@ -393,11 +395,11 @@ export class NativeInterpreter extends JSChannel_ {
     const response = this.sendSerializedEvent(body);
     // capture/prevent default of the event if the virtualdom wants to
     if (response) {
-      if (response.preventDefault) {
+      if (response.preventDefault && !event.defaultPrevented) {
         event.preventDefault();
-      } else {
+      } else if (!event.defaultPrevented) {
         // Attempt to intercept if the event is a click and the default action was not prevented
-        if (target instanceof Element && event.type === "click") {
+        if (!capture && target instanceof Element && event.type === "click") {
           this.handleClickNavigate(event, target);
         }
       }
@@ -413,6 +415,8 @@ export class NativeInterpreter extends JSChannel_ {
     element: number;
     data: any;
     bubbles: boolean;
+    capture?: boolean;
+    defaultPrevented?: boolean;
   }): EventSyncResult | void {
     if (this.liveview) {
       this.sendIpcMessage("user_event", body);
@@ -542,7 +546,8 @@ export class NativeInterpreter extends JSChannel_ {
     contents: SerializedEvent,
     bubbles: boolean,
     realId: NodeId,
-    name: string
+    name: string,
+    capture: boolean
   ) {
     let files = target.files!;
     let file_contents: { [name: string]: number[] } = {};
@@ -561,6 +566,7 @@ export class NativeInterpreter extends JSChannel_ {
       element: realId,
       data: contents,
       bubbles,
+      capture,
     });
 
     this.ipc.postMessage(message);

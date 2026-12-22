@@ -463,6 +463,19 @@ fn MyComponent() -> Element {{
         event: Event<dyn Any>,
         element: ElementId,
     ) {
+        self.handle_event_phase_for_target(target_id, name, event, element, None);
+    }
+
+    /// Dispatch one native event phase, or both phases if no native phase is supplied.
+    #[doc(hidden)]
+    pub fn handle_event_phase_for_target(
+        self: &Rc<Self>,
+        target_id: RenderTargetId,
+        name: &str,
+        event: Event<dyn Any>,
+        element: ElementId,
+        capture_phase: Option<bool>,
+    ) {
         let _runtime = RuntimeGuard::new(self.clone());
         let targets = self.render_targets.borrow();
         let Some(target) = targets.get(target_id.index()) else {
@@ -475,11 +488,7 @@ fn MyComponent() -> Element {{
         if let Some(parent_ref) = parent_ref
             && let Some(path) = self.event_target_path(parent_ref, element)
         {
-            if event.propagates() {
-                self.handle_bubbling_event(parent_ref, path, name, event);
-            } else {
-                self.handle_non_bubbling_event(parent_ref, path, name, event);
-            }
+            self.dispatch_event(parent_ref, path, name, event, capture_phase);
         }
     }
 
@@ -535,148 +544,74 @@ fn MyComponent() -> Element {{
         })
     }
 
-    /*
-    ------------------------
-    The algorithm works by walking through the list of dynamic attributes, checking their paths, and breaking when
-    we find the target path.
-
-    With the target path, we try and move up to the parent until there is no parent.
-    Due to how bubbling works, we call the listeners before walking to the parent.
-
-    If we wanted to do capturing, then we would accumulate all the listeners and call them in reverse order.
-    ----------------------
-
-    For a visual demonstration, here we present a tree on the left and whether or not a listener is collected on the
-    right.
-
-    |           <-- yes (is ascendant)
-    | | |       <-- no  (is not direct ascendant)
-    | |         <-- yes (is ascendant)
-    | | | | |   <--- target element, break early, don't check other listeners
-    | | |       <-- no, broke early
-    |           <-- no, broke early
-    */
-    #[instrument(
-        skip(self, path, uievent),
-        level = "trace",
-        name = "VirtualDom::handle_bubbling_event"
-    )]
-    fn handle_bubbling_event(
+    fn dispatch_event(
         &self,
-        mount_id: MountId,
-        path: TemplatePath,
+        mut mount_id: MountId,
+        mut target_path: TemplatePath,
         name: &str,
-        uievent: Event<dyn Any>,
+        event: Event<dyn Any>,
+        capture_phase: Option<bool>,
     ) {
-        // If the event bubbles, we traverse through the tree until we find the target element.
-        // Loop through each dynamic attribute (in a depth first order) in this template before moving up to the template's parent.
-        let mut mount_id = mount_id;
-        let mut target_path = path;
+        let bubbles = event.propagates();
+        let mut listeners = Vec::new();
+        let mut target_mount = true;
 
         loop {
-            let mut listeners = vec![];
-            let logical_parent;
-
-            // We do this in its own block to prevent mount borrows from staying open while we call user code
-            {
+            let start = listeners.len();
+            let logical_parent = {
                 let mounts = self.mounts.borrow();
                 let Some(mount) = mounts.get(mount_id.0) else {
-                    // If the node is suspended and not mounted, we can just ignore the event
                     return;
                 };
+                let mut last_path = None;
 
-                let el_ref = mount.node();
-                logical_parent = mount.logical_parent();
-
-                // Accumulate listeners into the listener list bottom to top
-                for (attr_path, value) in Self::event_attributes(el_ref, name) {
-                    if !target_path.starts_with(attr_path) {
+                for (path, value) in Self::event_attributes(mount.node(), name) {
+                    if !target_path.starts_with(path) || last_path == Some(path) {
                         continue;
                     }
-
                     if let AttributeValue::Listener(listener) = value {
-                        listeners.push(listener.clone());
-                    }
-
-                    // Break if this is the exact target element.
-                    // This means we won't call two listeners with the same name on the same element. This should be
-                    // documented, or be rejected from the rsx! macro outright
-                    if target_path == attr_path {
-                        break;
+                        last_path = Some(path);
+                        let capture = listener.options().capture;
+                        let at_target = target_mount && path == target_path;
+                        if capture_phase.is_none_or(|phase| phase == capture)
+                            && (capture || bubbles || at_target)
+                        {
+                            listeners.push(listener.clone());
+                        }
                     }
                 }
+                mount.logical_parent()
+            };
+            listeners[start..].reverse();
+
+            if capture_phase == Some(false) && !bubbles {
+                break;
             }
-
-            // Now that we've accumulated all the parent attributes for the target element, call them in
-            // reverse order. Listeners are accumulated in document order (ancestors first), so reversing
-            // calls the deepest (target) listener first and bubbles up toward the ancestors.
-            // We check the bubble state between each call to see if the event has been stopped from bubbling
-            tracing::event!(
-                tracing::Level::TRACE,
-                "Calling {} listeners",
-                listeners.len()
-            );
-            for listener in listeners.into_iter().rev() {
-                listener.call(uievent.clone());
-                let metadata = uievent.metadata.borrow();
-
-                if !metadata.propagates {
-                    return;
-                }
-            }
-
-            let Some(parent_mount) = logical_parent else {
+            let Some(parent) = logical_parent else {
                 break;
             };
-            let Some(slot_path) = self.child_slot_path(parent_mount, mount_id) else {
+            let Some(path) = self.child_slot_path(parent, mount_id) else {
                 break;
             };
-
-            mount_id = parent_mount;
-            target_path = slot_path;
+            mount_id = parent;
+            target_path = path;
+            target_mount = false;
         }
-    }
 
-    /// Call an event listener in the simplest way possible without bubbling upwards
-    #[instrument(
-        skip(self, target_path, uievent),
-        level = "trace",
-        name = "VirtualDom::handle_non_bubbling_event"
-    )]
-    fn handle_non_bubbling_event(
-        &self,
-        mount_id: MountId,
-        target_path: TemplatePath,
-        name: &str,
-        uievent: Event<dyn Any>,
-    ) {
-        let listeners = {
-            let mounts = self.mounts.borrow();
-            let Some(mount) = mounts.get(mount_id.0) else {
-                // If the node is suspended and not mounted, we can just ignore the event
-                return;
-            };
-            let mut listeners = Vec::new();
-
-            for (attr_path, value) in Self::event_attributes(mount.node(), name) {
-                if target_path != attr_path {
-                    continue;
-                }
-
-                if let AttributeValue::Listener(listener) = value {
-                    listeners.push(listener.clone());
-                    break;
-                }
+        let capture = listeners
+            .iter()
+            .rev()
+            .filter(|listener| listener.options().capture);
+        let bubble = listeners
+            .iter()
+            .filter(|listener| !listener.options().capture);
+        for listener in capture.chain(bubble) {
+            listener.call(event.clone());
+            if event.propagation_stopped() {
+                break;
             }
-
-            listeners
-        };
-
-        for listener in listeners {
-            listener.call(uievent.clone());
         }
     }
-
     /// Consume context from the current scope
     pub fn consume_context<T: 'static + Clone>(&self, id: ScopeId) -> Option<T> {
         self.get_state(id).consume_context::<T>()
