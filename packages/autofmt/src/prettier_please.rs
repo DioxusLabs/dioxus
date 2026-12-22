@@ -162,6 +162,16 @@ pub fn unparse_expr(expr: &Expr, src: &str, cfg: &IndentOptions) -> String {
 /// This creates a new temporary file, parses the expression into it, and then formats the file.
 /// This is a bit of a hack, but dtonlay doesn't want to support this very simple usecase, forcing us to clone the expr
 pub fn unparse_inner(expr: &Expr) -> String {
+    // `let` conditions can't go through the `#expr;` wrapper: it reparses them as `let`
+    // statements, which reject or-patterns like `A | B`.
+    if let Expr::Let(expr_let) = expr {
+        return format!(
+            "let {} = {}",
+            unparse_pat(&expr_let.pat),
+            unparse_inner(&expr_let.expr)
+        );
+    }
+
     let file = wrapped(expr);
     let wrapped = prettyplease::unparse(&file);
     unwrapped(wrapped)
