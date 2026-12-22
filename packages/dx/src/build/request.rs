@@ -246,6 +246,8 @@ pub(crate) struct BuildRequest {
     pub(crate) profile: String,
     pub(crate) release: bool,
     pub(crate) bundle: BundleFormat,
+    /// The renderer explicitly requested by the user, if any.
+    pub(crate) renderer: Option<Renderer>,
     pub(crate) triple: Triple,
     pub(crate) device_name: Option<String>,
     pub(crate) should_codesign: bool,
@@ -890,6 +892,7 @@ impl BuildRequest {
         Ok(Self {
             features,
             bundle,
+            renderer: args.renderer,
             all_features,
             crate_package,
             crate_target,
@@ -1668,6 +1671,23 @@ impl BuildRequest {
         }
     }
 
+    /// The arguments that select which features cargo enables.
+    pub(crate) fn cargo_feature_arguments(&self) -> Vec<String> {
+        // Always push --no-default-features
+        let mut args = vec!["--no-default-features".to_string()];
+
+        if self.all_features {
+            args.push("--all-features".to_string());
+        }
+
+        if !self.features.is_empty() {
+            args.push("--features".to_string());
+            args.push(self.features.join(" "));
+        }
+
+        args
+    }
+
     /// Create a list of arguments for cargo builds
     ///
     /// We always use `cargo rustc` *or* `rustc` directly. This means we can pass extra flags like
@@ -1690,17 +1710,7 @@ impl BuildRequest {
         // We always run in verbose since the CLI itself is the one doing the presentation
         cargo_args.push("--verbose".to_string());
 
-        // Always push --no-default-features
-        cargo_args.push("--no-default-features".to_string());
-
-        if self.all_features {
-            cargo_args.push("--all-features".to_string());
-        }
-
-        if !self.features.is_empty() {
-            cargo_args.push("--features".to_string());
-            cargo_args.push(self.features.join(" "));
-        }
+        cargo_args.extend(self.cargo_feature_arguments());
 
         // We *always* set the package since that's discovered from cargo metadata
         cargo_args.push(String::from("-p"));
@@ -1716,16 +1726,7 @@ impl BuildRequest {
         cargo_args.push(self.executable_name().to_string());
 
         // Set offline/locked/frozen
-        let lock_opts = crate::verbosity_or_default();
-        if lock_opts.frozen {
-            cargo_args.push("--frozen".to_string());
-        }
-        if lock_opts.locked {
-            cargo_args.push("--locked".to_string());
-        }
-        if lock_opts.offline {
-            cargo_args.push("--offline".to_string());
-        }
+        cargo_args.extend(crate::verbosity_or_default().cargo_lock_arguments());
 
         // Merge in extra args. Order shouldn't really matter.
         cargo_args.extend(self.extra_cargo_args.clone());
