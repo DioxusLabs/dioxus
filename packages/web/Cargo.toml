@@ -67,6 +67,7 @@ features = [
     "IntersectionObserverEntry",
     "InputEvent",
     "KeyboardEvent",
+    "Location",
     "MouseEvent",
     "NodeList",
     "PointerEvent",
@@ -107,7 +108,6 @@ mounted = [
 devtools = [
   "web-sys/MessageEvent",
   "web-sys/WebSocket",
-  "web-sys/Location",
   "dep:serde_json",
   "dep:serde",
   "dioxus-vdom/serialize",
