@@ -20,7 +20,7 @@ module_name = "GeolocationPlugin"
 
 [android]
 min_sdk = 24
-target_sdk = 34
+target_sdk = 36
 features = ["android.hardware.location.gps"]
 
 [permissions]
