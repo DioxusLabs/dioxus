@@ -216,3 +216,16 @@ test("select multiple", async ({ page }) => {
   await dynamicSelect.selectOption(["1", "2"]);
   await expect(dynamicSelect).toHaveValues(["1", "2"]);
 });
+
+test("start module", async ({ page }) => {
+  await page.goto("http://localhost:9990");
+
+  const div = page.locator("div.start-module-result");
+  await expect(div).toHaveText("");
+
+  await page.locator("button.start-module-button").click();
+  await expect(div).toHaveText("1");
+
+  await page.locator("button.start-missing-module-button").click();
+  await expect(div).toHaveText("refused");
+});
