@@ -976,6 +976,12 @@ impl BuildRequest {
     /// Generate the `MainActivity` that matches the crate hosting the app, unless the user provided one.
     pub(crate) fn write_android_activity(&self, hosts: &ActiveAndroidHosts) -> Result<()> {
         if self.config.application.android_main_activity.is_some() {
+            // A custom activity may not need the library, so don't fail the build without it
+            match hosts.game_activity_version() {
+                Ok(Some(version)) => self.add_games_activity_dependency(&version)?,
+                Ok(None) => {}
+                Err(err) => tracing::warn!("Not adding the games-activity dependency: {err}"),
+            }
             return Ok(());
         }
 
@@ -988,10 +994,7 @@ impl BuildRequest {
                 include_str!("../../assets/android/NativeMainActivity.kt.hbs")
             }
             AndroidHost::GameActivity { version } => {
-                self.ensure_gradle_dependency(
-                    &self.root_dir().join("app").join("build.gradle.kts"),
-                    &format!("implementation(\"androidx.games:games-activity:{version}\")"),
-                )?;
+                self.add_games_activity_dependency(version)?;
                 include_str!("../../assets/android/GameMainActivity.kt.hbs")
             }
         };
@@ -1007,6 +1010,13 @@ impl BuildRequest {
         )?;
 
         Ok(())
+    }
+
+    fn add_games_activity_dependency(&self, version: &str) -> Result<()> {
+        self.ensure_gradle_dependency(
+            &self.root_dir().join("app").join("build.gradle.kts"),
+            &format!("implementation(\"androidx.games:games-activity:{version}\")"),
+        )
     }
 
     fn wry_android_kotlin_files_out_dir(&self) -> PathBuf {

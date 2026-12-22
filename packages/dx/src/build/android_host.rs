@@ -78,17 +78,22 @@ impl ActiveAndroidHosts {
 
         match host.name.as_str() {
             TAO => Ok(AndroidHost::Wry),
-            // The crate only compiles with exactly one of `native-activity` and `game-activity`
-            ANDROID_ACTIVITY if host.features.iter().any(|f| f == "game-activity") => {
-                Ok(AndroidHost::GameActivity {
-                    version: host.game_activity_version()?,
-                })
-            }
-            ANDROID_ACTIVITY => Ok(AndroidHost::NativeActivity),
+            ANDROID_ACTIVITY => Ok(match host.game_activity_version()? {
+                Some(version) => AndroidHost::GameActivity { version },
+                None => AndroidHost::NativeActivity,
+            }),
             name => bail!(
                 "dx can't generate an activity for `{name}` yet. Set `android_main_activity` in the \
                 [application] section of your Dioxus.toml to provide one."
             ),
+        }
+    }
+
+    /// The `games-activity` version that the app needs, if it was built with `GameActivity` support.
+    pub(crate) fn game_activity_version(&self) -> Result<Option<String>> {
+        match self.0.get(ANDROID_ACTIVITY) {
+            Some(host) => host.game_activity_version(),
+            None => Ok(None),
         }
     }
 
@@ -122,8 +127,13 @@ impl ActiveAndroidHosts {
 
 impl HostCrate {
     /// Find the version of the `games-activity` library that this version of `android-activity` was
-    /// written against.
-    fn game_activity_version(&self) -> Result<String> {
+    /// written against. Returns `None` if it uses `NativeActivity` instead: the crate only compiles
+    /// with exactly one of `native-activity` and `game-activity`.
+    fn game_activity_version(&self) -> Result<Option<String>> {
+        if !self.features.iter().any(|f| f == "game-activity") {
+            return Ok(None);
+        }
+
         let mut source = self.manifest_path.clone();
         source.pop();
 
@@ -133,7 +143,7 @@ impl HostCrate {
             source.push(games_sdk);
         }
 
-        find_game_activity_version(&source)
+        find_game_activity_version(&source).map(Some)
     }
 }
 
