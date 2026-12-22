@@ -10,7 +10,7 @@ use crate::{BuildRequest, Renderer, Result};
 use anyhow::{Context, bail};
 use krates::cm::{MetadataCommand, TargetKind};
 use krates::semver::Version;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,13 +33,14 @@ const ANDROID_ACTIVITY: &str = "android-activity";
 const WINIT_ANDROID_VIEW: &str = "winit-android-view";
 const HOST_CRATES: [&str; 3] = [TAO, ANDROID_ACTIVITY, WINIT_ANDROID_VIEW];
 
-/// The host crates that are active in a build, by name. If several versions of a crate are active,
+/// The host crates that are active in a build. If several versions of a crate are active,
 /// only the newest is kept.
 #[derive(Debug, Default)]
-struct ActiveHosts(BTreeMap<String, HostCrate>);
+struct ActiveHosts(Vec<HostCrate>);
 
 #[derive(Debug)]
 struct HostCrate {
+    name: String,
     version: Version,
     features: BTreeSet<String>,
 }
@@ -65,19 +66,20 @@ impl ActiveHosts {
             let Ok(version) = Version::parse(version.trim_start_matches('v')) else {
                 continue;
             };
-            let features = features
-                .split(',')
-                .filter(|f| !f.is_empty())
-                .map(String::from)
-                .collect();
+            let host = HostCrate {
+                name: name.to_string(),
+                version,
+                features: features
+                    .split(',')
+                    .filter(|f| !f.is_empty())
+                    .map(String::from)
+                    .collect(),
+            };
 
-            match hosts.0.get(name) {
-                Some(existing) if existing.version >= version => {}
-                _ => {
-                    hosts
-                        .0
-                        .insert(name.to_string(), HostCrate { version, features });
-                }
+            match hosts.0.iter_mut().find(|h| h.name == host.name) {
+                Some(existing) if existing.version >= host.version => {}
+                Some(existing) => *existing = host,
+                None => hosts.0.push(host),
             }
         }
 
@@ -85,22 +87,17 @@ impl ActiveHosts {
     }
 
     /// Choose the crate that owns the activity, using an explicitly requested renderer to settle ties.
-    fn select(&self, renderer: Option<Renderer>) -> Result<Option<(&str, &HostCrate)>> {
-        let active: Vec<_> = self
-            .0
-            .iter()
-            .map(|(name, host)| (name.as_str(), host))
-            .collect();
-        if active.len() <= 1 {
-            return Ok(active.first().copied());
+    fn select(&self, renderer: Option<Renderer>) -> Result<Option<&HostCrate>> {
+        if self.0.len() <= 1 {
+            return Ok(self.0.first());
         }
 
-        let matching: Vec<_> = active
+        let matching: Vec<_> = self
+            .0
             .iter()
-            .copied()
-            .filter(|(name, _)| match renderer {
-                Some(Renderer::Webview) => *name == TAO,
-                Some(Renderer::Native) => *name != TAO,
+            .filter(|host| match renderer {
+                Some(Renderer::Webview) => host.name == TAO,
+                Some(Renderer::Native) => host.name != TAO,
                 _ => true,
             })
             .collect();
@@ -111,7 +108,11 @@ impl ActiveHosts {
                 "Multiple crates that can host an Android activity are active: {}. Disable the ones you \
                 don't need, pick one with `--renderer`, or set `android_main_activity` in the \
                 [application] section of your Dioxus.toml.",
-                self.0.keys().cloned().collect::<Vec<_>>().join(", ")
+                self.0
+                    .iter()
+                    .map(|host| host.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         }
     }
@@ -123,9 +124,18 @@ impl BuildRequest {
         let hosts = ActiveHosts::parse(&self.android_dependency_tree()?);
         tracing::debug!("Active Android host crates: {hosts:?}");
 
-        let host = match hosts.select(self.renderer)? {
-            None | Some((TAO, _)) => AndroidHost::Wry,
-            Some((ANDROID_ACTIVITY, HostCrate { version, features })) => {
+        let Some(HostCrate {
+            name,
+            version,
+            features,
+        }) = hosts.select(self.renderer)?
+        else {
+            return Ok(AndroidHost::Wry);
+        };
+
+        let host = match name.as_str() {
+            TAO => AndroidHost::Wry,
+            ANDROID_ACTIVITY => {
                 match (
                     features.contains("native-activity"),
                     features.contains("game-activity"),
@@ -146,7 +156,7 @@ impl BuildRequest {
                     ),
                 }
             }
-            Some((name, _)) => bail!(
+            _ => bail!(
                 "dx can't generate an activity for `{name}` yet. Set `android_main_activity` in the \
                 [application] section of your Dioxus.toml to provide one."
             ),
@@ -274,7 +284,8 @@ mod tests {
         );
 
         assert_eq!(hosts.0.len(), 1);
-        let host = &hosts.0[ANDROID_ACTIVITY];
+        let host = &hosts.0[0];
+        assert_eq!(host.name, ANDROID_ACTIVITY);
         assert_eq!(host.version, Version::new(0, 6, 1));
         assert!(host.features.contains("native-activity"));
         assert!(!host.features.contains("game-activity"));
@@ -287,7 +298,8 @@ mod tests {
             "android-activity v0.10.0|game-activity\nandroid-activity v0.9.0|native-activity\n",
         ] {
             let hosts = ActiveHosts::parse(tree);
-            let host = &hosts.0[ANDROID_ACTIVITY];
+            assert_eq!(hosts.0.len(), 1);
+            let host = &hosts.0[0];
             assert_eq!(host.version, Version::new(0, 10, 0));
             assert_eq!(host.features, BTreeSet::from(["game-activity".to_string()]));
         }
@@ -301,10 +313,10 @@ mod tests {
         let both = ActiveHosts::parse("tao v0.37.1|\nandroid-activity v0.6.1|native-activity\n");
         assert!(both.select(None).is_err());
 
-        let (name, _) = both.select(Some(Renderer::Webview)).unwrap().unwrap();
-        assert_eq!(name, TAO);
-        let (name, _) = both.select(Some(Renderer::Native)).unwrap().unwrap();
-        assert_eq!(name, ANDROID_ACTIVITY);
+        let host = both.select(Some(Renderer::Webview)).unwrap().unwrap();
+        assert_eq!(host.name, TAO);
+        let host = both.select(Some(Renderer::Native)).unwrap().unwrap();
+        assert_eq!(host.name, ANDROID_ACTIVITY);
     }
 
     #[test]
