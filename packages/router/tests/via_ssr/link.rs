@@ -172,6 +172,80 @@ fn with_class() {
 }
 
 #[test]
+fn with_repeated_class() {
+    #[derive(Routable, Clone)]
+    enum Route {
+        #[route("/")]
+        Root {},
+        #[route("/test")]
+        Test {},
+    }
+
+    #[component]
+    fn Test() -> Element {
+        unimplemented!()
+    }
+
+    #[component]
+    fn Root() -> Element {
+        rsx! {
+            Link {
+                to: Route::Test {},
+                class: "a",
+                class: "b",
+                "Link"
+            }
+        }
+    }
+
+    let expected = format!(
+        "<h1>App</h1><a {href} {class}>Link</a>",
+        href = r#"href="/test""#,
+        class = r#"class="a b""#,
+    );
+
+    assert_eq!(prepare::<Route>(), expected);
+}
+
+#[test]
+fn with_repeated_class_conditional() {
+    #[derive(Routable, Clone)]
+    enum Route {
+        #[route("/")]
+        Root {},
+        #[route("/test")]
+        Test {},
+    }
+
+    #[component]
+    fn Test() -> Element {
+        unimplemented!()
+    }
+
+    #[component]
+    fn Root() -> Element {
+        rsx! {
+            Link {
+                to: Route::Test {},
+                class: "a",
+                class: if true { "yes" },
+                class: if false { "no" },
+                "Link"
+            }
+        }
+    }
+
+    // A false `if` contributes an empty string, like on HTML elements
+    let expected = format!(
+        "<h1>App</h1><a {href} {class}>Link</a>",
+        href = r#"href="/test""#,
+        class = r#"class="a yes ""#,
+    );
+
+    assert_eq!(prepare::<Route>(), expected);
+}
+
+#[test]
 fn with_active_class_active() {
     #[derive(Routable, Clone)]
     enum Route {
