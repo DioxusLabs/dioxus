@@ -29,6 +29,8 @@ fn app() -> Element {
         TextareaHydration {}
         TextareaLeadingNewline {}
         PreLeadingNewline {}
+        CarriageReturnText {}
+        PreDynamicLeadingNewline {}
     }
 }
 
@@ -537,5 +539,28 @@ fn LongEmptyRuns() -> Element {
             },
             "fill"
         }
+    }
+}
+
+// https://github.com/DioxusLabs/dioxus/issues/6194: the HTML parser normalizes
+// `\r\n` to `\n`, which shortened the merged text node and desynced the split.
+#[component]
+fn CarriageReturnText() -> Element {
+    let a = use_signal(|| String::from("\r\n"));
+    let mut b = use_signal(|| String::from("b"));
+    rsx! {
+        span { id: "cr-text", "{a}" "{b}" }
+        button { id: "cr-text-update", onclick: move |_| b.set("B".into()), "update cr" }
+    }
+}
+
+// Dynamic first child of `pre` starting with `\n` (the parser drops one `\n`).
+#[component]
+fn PreDynamicLeadingNewline() -> Element {
+    let a = use_signal(|| String::from("\nfirst"));
+    let mut b = use_signal(|| String::from("second"));
+    rsx! {
+        pre { id: "pre-dyn-newline", "{a}" "{b}" }
+        button { id: "pre-dyn-newline-update", onclick: move |_| b.set("SECOND".into()), "update pre dyn" }
     }
 }

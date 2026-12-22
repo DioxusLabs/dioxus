@@ -92,7 +92,13 @@ pub(crate) enum Segment {
     /// A marker for where to insert the next dynamic attribute slot.
     Attr,
     /// A marker for where to insert the next dynamic node slot.
-    Node { escape_text: EscapeText },
+    Node {
+        escape_text: EscapeText,
+        /// True for a dynamic node that is the first child of a raw-text element
+        /// (`pre`, `textarea`, `listing`): the renderer must emit a compensating
+        /// newline if the runtime text starts with `\n`.
+        guard_leading_newline: bool,
+    },
     /// Text that we know is static in the template that is pre-rendered
     PreRendered(String),
     /// Text we know is static in the template that is pre-rendered that may or may not be escaped
@@ -135,7 +141,7 @@ impl StringCache {
         let mut chain = StringChain::default();
 
         for child in vnode.children() {
-            from_template_child(child, EscapeText::ParentEscape, &mut chain)?;
+            from_template_child(child, EscapeText::ParentEscape, &mut chain, false)?;
         }
 
         Ok(Self {
@@ -148,9 +154,10 @@ fn from_template_children(
     element: StaticElement<'_>,
     escape_text: EscapeText,
     chain: &mut StringChain,
+    raw_text_parent: bool,
 ) -> Result<(), std::fmt::Error> {
-    for child in element.children() {
-        from_template_child(child, escape_text, chain)?;
+    for (i, child) in element.children().enumerate() {
+        from_template_child(child, escape_text, chain, raw_text_parent && i == 0)?;
     }
     Ok(())
 }
@@ -159,13 +166,17 @@ fn from_template_child(
     child: VNodeChild<'_>,
     escape_text: EscapeText,
     chain: &mut StringChain,
+    first_in_raw_text: bool,
 ) -> Result<(), std::fmt::Error> {
     match child {
         VNodeChild::Element(element) => from_template_element(element, chain),
         VNodeChild::Text(text) => from_template_text(text, escape_text, chain),
         VNodeChild::Dynamic(anchor) => {
-            for _ in anchor.nodes() {
-                chain.push(Segment::Node { escape_text });
+            for (i, _) in anchor.nodes().enumerate() {
+                chain.push(Segment::Node {
+                    escape_text,
+                    guard_leading_newline: first_in_raw_text && i == 0,
+                });
             }
             Ok(())
         }
@@ -258,7 +269,12 @@ fn from_template_element(
             writeln!(chain)?;
         }
 
-        from_template_children(element, escape_text, chain)?;
+        from_template_children(
+            element,
+            escape_text,
+            chain,
+            matches!(tag, "pre" | "textarea" | "listing"),
+        )?;
         write!(chain, "</{tag}>")?;
     }
 
@@ -274,11 +290,7 @@ fn from_template_text(
     match escape_text {
         // If we know this is statically escaped we can just write it out
         EscapeText::Escape => {
-            write!(
-                chain,
-                "{}",
-                askama_escape::escape(text, askama_escape::Html)
-            )?;
+            write!(chain, "{}", crate::renderer::escape_html_text(text))?;
         }
         // If we know this is statically not escaped we can just write it out
         EscapeText::NoEscape => {
@@ -292,7 +304,7 @@ fn from_template_text(
                 renderer_if_escaped: false,
             };
             *chain += Segment::PreRenderedMaybeEscaped {
-                value: askama_escape::escape(text, askama_escape::Html).to_string(),
+                value: crate::renderer::escape_html_text(text),
                 renderer_if_escaped: true,
             };
         }
@@ -315,8 +327,8 @@ fn emit_dynamic_attrs(element: StaticElement<'_>, chain: &mut StringChain) -> bo
 /// whose first child is static text starting with a newline, so SSR must emit a
 /// compensating leading newline (see the call site and dioxus#5548).
 ///
-/// Only static leading text is handled; a dynamic first child whose runtime
-/// value begins with `\n` is not compensated (it would need a render-time check).
+/// Only static leading text is handled here; a dynamic first child is guarded
+/// at render time via `Segment::Node::guard_leading_newline`.
 fn raw_text_strips_leading_newline(element: StaticElement<'_>) -> bool {
     matches!(element.tag(), "pre" | "textarea" | "listing")
         && matches!(

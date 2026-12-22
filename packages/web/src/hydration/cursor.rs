@@ -186,10 +186,14 @@ impl HydrationCursor {
             self.base().set_node(id, &node);
         }
         if split_after {
-            let rest = node
-                .unchecked_ref::<Text>()
-                .split_text(len)
-                .map_err(|_| HydrationMismatch)?;
+            let text: &Text = node.unchecked_ref();
+            // A later contribution is non-empty, so a well-formed merged node must
+            // extend past `len`. Otherwise the parser changed the text length
+            // (CR/NUL/leading newline) and splitting would bind the wrong node.
+            if text.length() <= len {
+                return Err(HydrationMismatch);
+            }
+            let rest = text.split_text(len).map_err(|_| HydrationMismatch)?;
             self.cursor = Some(rest.unchecked_into());
         }
         Ok(())
