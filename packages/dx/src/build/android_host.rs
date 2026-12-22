@@ -5,7 +5,7 @@
 //! `GameActivity`. Instead we look at the crates that cargo reports compiling for the app.
 
 use crate::{Renderer, Result};
-use anyhow::bail;
+use anyhow::{Context, bail};
 use cargo_metadata::Artifact;
 use krates::{Kid, cm::PackageId, semver::Version};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,15 +23,23 @@ pub(crate) enum AndroidHost {
         /// The `androidx.games:games-activity` version matching the crate's C++ sources.
         version: String,
     },
+    /// An activity containing a `WinitView`, driven by `winit-android-view`.
+    WinitView,
 }
 
 const TAO: &str = "tao";
 const ANDROID_ACTIVITY: &str = "android-activity";
 const WINIT_ANDROID_VIEW: &str = "winit-android-view";
-const HOST_CRATES: [&str; 3] = [TAO, ANDROID_ACTIVITY, WINIT_ANDROID_VIEW];
+const ANDROID_VIEW: &str = "android-view";
 
-/// The host crates that were compiled in a build, by name. If there are several versions of a crate,
-/// only the newest is kept.
+/// Crates that own the app's activity.
+const HOST_CRATES: [&str; 3] = [TAO, ANDROID_ACTIVITY, WINIT_ANDROID_VIEW];
+/// Crates that need a Java library from the same repository. `android-view` isn't a host, because
+/// its `RustView` is abstract: the app or another crate has to subclass it.
+const JAVA_LIBRARY_CRATES: [&str; 2] = [WINIT_ANDROID_VIEW, ANDROID_VIEW];
+
+/// The host and view crates that were compiled in a build, by name. If there are several versions of
+/// a crate, only the newest is kept.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ActiveAndroidHosts(BTreeMap<String, HostCrate>);
 
@@ -41,15 +49,16 @@ struct HostCrate {
     version: Version,
     features: Vec<String>,
     manifest_path: PathBuf,
+    package_id: String,
 }
 
 impl ActiveAndroidHosts {
-    /// Record a compiled crate if it can host an activity.
+    /// Record a compiled crate if it affects the activity or its Java dependencies.
     pub(crate) fn record(&mut self, artifact: &Artifact) {
         let id = Kid::from(PackageId {
             repr: artifact.package_id.repr.clone(),
         });
-        if !HOST_CRATES.contains(&id.name()) {
+        if !HOST_CRATES.contains(&id.name()) && !JAVA_LIBRARY_CRATES.contains(&id.name()) {
             return;
         }
         let Ok(version) = Version::parse(id.version()) else {
@@ -64,6 +73,7 @@ impl ActiveAndroidHosts {
                     version,
                     features: artifact.features.clone(),
                     manifest_path: artifact.manifest_path.clone().into(),
+                    package_id: artifact.package_id.repr.clone(),
                 };
                 self.0.insert(host.name.clone(), host);
             }
@@ -73,6 +83,12 @@ impl ActiveAndroidHosts {
     /// Work out which activity to generate.
     pub(crate) fn detect(&self, renderer: Option<Renderer>) -> Result<AndroidHost> {
         let Some(host) = self.select(renderer)? else {
+            if self.0.contains_key(ANDROID_VIEW) {
+                bail!(
+                    "dx can't tell which `RustView` subclass to show. Set `android_main_activity` in \
+                    the [application] section of your Dioxus.toml to provide an activity."
+                );
+            }
             return Ok(AndroidHost::Wry);
         };
 
@@ -82,10 +98,7 @@ impl ActiveAndroidHosts {
                 Some(version) => AndroidHost::GameActivity { version },
                 None => AndroidHost::NativeActivity,
             }),
-            name => bail!(
-                "dx can't generate an activity for `{name}` yet. Set `android_main_activity` in the \
-                [application] section of your Dioxus.toml to provide one."
-            ),
+            _ => Ok(AndroidHost::WinitView),
         }
     }
 
@@ -97,15 +110,37 @@ impl ActiveAndroidHosts {
         }
     }
 
+    /// The JitPack modules containing the Java half of the active view crates, at the commits that
+    /// `Cargo.lock` resolved. An entry is an error if its crate isn't a git dependency on GitHub.
+    pub(crate) fn java_libraries(&self, lockfile: &str) -> Vec<Result<JitpackLibrary>> {
+        JAVA_LIBRARY_CRATES
+            .iter()
+            .filter_map(|name| self.0.get(*name))
+            .map(|krate| {
+                krate.jitpack_library(lockfile).with_context(|| {
+                    format!(
+                        "Can't add the Java library for `{}` automatically. Make sure that it's in \
+                        `gradle_dependencies` in the [android] section of your Dioxus.toml",
+                        krate.name
+                    )
+                })
+            })
+            .collect()
+    }
+
     /// Choose the crate that owns the activity, using an explicitly requested renderer to settle ties.
     fn select(&self, renderer: Option<Renderer>) -> Result<Option<&HostCrate>> {
-        if self.0.len() <= 1 {
-            return Ok(self.0.values().next());
-        }
-
-        let matching: Vec<_> = self
+        let hosts: Vec<_> = self
             .0
             .values()
+            .filter(|host| HOST_CRATES.contains(&host.name.as_str()))
+            .collect();
+        if hosts.len() <= 1 {
+            return Ok(hosts.first().copied());
+        }
+
+        let matching: Vec<_> = hosts
+            .iter()
             .filter(|host| match renderer {
                 Some(Renderer::Webview) => host.name == TAO,
                 Some(Renderer::Native) => host.name != TAO,
@@ -114,12 +149,16 @@ impl ActiveAndroidHosts {
             .collect();
 
         match matching.as_slice() {
-            [host] => Ok(Some(*host)),
+            [host] => Ok(Some(**host)),
             _ => bail!(
                 "Multiple crates that can host an Android activity are active: {}. Disable the ones you \
                 don't need, pick one with `--renderer`, or set `android_main_activity` in the \
                 [application] section of your Dioxus.toml.",
-                self.0.keys().cloned().collect::<Vec<_>>().join(", ")
+                hosts
+                    .iter()
+                    .map(|host| host.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         }
     }
@@ -145,6 +184,48 @@ impl HostCrate {
 
         find_game_activity_version(&source).map(Some)
     }
+
+    fn jitpack_library(&self, lockfile: &str) -> Result<JitpackLibrary> {
+        // Package IDs look like `git+https://github.com/owner/repo?branch=main#name@0.1.0`. The lock
+        // file has the same URL followed by the commit.
+        let source = self.package_id.split('#').next().unwrap_or_default();
+        let (owner, repo) = github_repo(source).context("It isn't a git dependency on GitHub")?;
+
+        let lockfile: toml::Table =
+            toml::from_str(lockfile).context("Failed to parse Cargo.lock")?;
+        let commit = lockfile
+            .get("package")
+            .and_then(|packages| packages.as_array())
+            .into_iter()
+            .flatten()
+            .filter(|package| package.get("name").and_then(|n| n.as_str()) == Some(&self.name))
+            .filter_map(|package| package.get("source")?.as_str()?.split_once('#'))
+            .find_map(|(url, commit)| (url == source).then_some(commit))
+            .context("Its commit isn't in Cargo.lock")?;
+
+        Ok(JitpackLibrary {
+            module: format!("com.github.{owner}:{repo}"),
+            // JitPack's short form of a commit
+            version: commit.chars().take(10).collect(),
+        })
+    }
+}
+
+/// A library that JitPack builds from a GitHub repository.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct JitpackLibrary {
+    /// The Maven group and artifact, e.g. `com.github.owner:repo`.
+    pub(crate) module: String,
+    pub(crate) version: String,
+}
+
+fn github_repo(source: &str) -> Option<(&str, &str)> {
+    let path = ["git+https://github.com/", "git+ssh://git@github.com/"]
+        .iter()
+        .find_map(|prefix| source.strip_prefix(prefix))?;
+    let path = path.split('?').next()?.trim_end_matches('/');
+    let (owner, repo) = path.strip_suffix(".git").unwrap_or(path).split_once('/')?;
+    Some((owner, repo))
 }
 
 /// Search the C++ headers in a directory for the `GAMEACTIVITY_*_VERSION` macros.
@@ -196,8 +277,12 @@ mod tests {
     fn hosts(crates: &[(&str, &str, &[&str])]) -> ActiveAndroidHosts {
         let mut hosts = ActiveAndroidHosts::default();
         for (name, version, features) in crates {
+            let source = match JAVA_LIBRARY_CRATES.contains(name) {
+                true => "git+https://github.com/owner/repo.git?branch=main",
+                false => "registry+https://github.com/rust-lang/crates.io-index",
+            };
             let artifact = serde_json::json!({
-                "package_id": format!("registry+https://github.com/rust-lang/crates.io-index#{name}@{version}"),
+                "package_id": format!("{source}#{name}@{version}"),
                 "manifest_path": format!("/registry/{name}-{version}/Cargo.toml"),
                 "target": {
                     "kind": ["lib"],
@@ -270,6 +355,43 @@ mod tests {
             both.detect(Some(Renderer::Native)).unwrap(),
             AndroidHost::NativeActivity
         );
+    }
+
+    #[test]
+    fn view_crates() {
+        let view = ("android-view", "0.1.0", &[][..]);
+        assert!(hosts(&[view]).detect(None).is_err());
+        assert_eq!(
+            hosts(&[view, ("tao", "0.37.1", &[])]).detect(None).unwrap(),
+            AndroidHost::Wry
+        );
+        assert_eq!(
+            hosts(&[view, ("winit-android-view", "0.1.0", &[])])
+                .detect(None)
+                .unwrap(),
+            AndroidHost::WinitView
+        );
+    }
+
+    #[test]
+    fn finds_locked_java_library() {
+        let hosts = hosts(&[("android-view", "0.1.0", &[])]);
+        let lockfile = |query: &str| {
+            format!(
+                "[[package]]\nname = \"android-view\"\nversion = \"0.1.0\"\n\
+                source = \"git+https://github.com/owner/repo.git{query}#681141c669de992af9107760501d06120c5f4b4b\"\n"
+            )
+        };
+
+        let libraries = hosts.java_libraries(&lockfile("?branch=main"));
+        assert_eq!(
+            libraries[0].as_ref().unwrap(),
+            &JitpackLibrary {
+                module: "com.github.owner:repo".to_string(),
+                version: "681141c669".to_string(),
+            }
+        );
+        assert!(hosts.java_libraries(&lockfile("?branch=other"))[0].is_err());
     }
 
     #[test]

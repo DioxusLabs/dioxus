@@ -1,0 +1,35 @@
+package dev.dioxus.main
+
+import android.app.Activity
+import android.os.Bundle
+import android.widget.FrameLayout
+import dev.dioxus.windo.WinitView
+
+typealias BuildConfig = {{application_id}}.BuildConfig
+
+class MainActivity : Activity() {
+    companion object {
+        init {
+            System.loadLibrary("{{lib_name}}")
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val view = WinitView(this)
+        view.isFocusable = true
+        view.isFocusableInTouchMode = true
+
+        val layout = FrameLayout(this)
+        layout.addView(
+            view,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        setContentView(layout)
+        view.requestFocus()
+    }
+}
