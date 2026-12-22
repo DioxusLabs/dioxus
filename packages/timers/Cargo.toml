@@ -15,13 +15,15 @@ dioxus-hooks = { workspace = true }
 futures = { workspace = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["rt", "time"] }
+futures-timer = { workspace = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 gloo-timers = { workspace = true, features = ["futures"] }
 
 [dev-dependencies]
 dioxus = { path = "../dioxus", features = ["timers"] }
+futures = { workspace = true }
 
 [lints]
 workspace = true
