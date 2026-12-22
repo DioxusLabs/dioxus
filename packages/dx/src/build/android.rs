@@ -58,7 +58,7 @@
 //! ```
 //! Notice that we *could* feasibly build this ourselves :)
 
-use super::android_host::{ActiveHosts, AndroidHost};
+use super::android_host::{ActiveAndroidHosts, AndroidHost};
 use crate::BuildRequest;
 use crate::{BuildContext, Result};
 use anyhow::{Context, bail};
@@ -974,7 +974,7 @@ impl BuildRequest {
     }
 
     /// Generate the `MainActivity` that matches the crate hosting the app, unless the user provided one.
-    pub(crate) fn write_android_activity(&self, hosts: &ActiveHosts) -> Result<()> {
+    pub(crate) fn write_android_activity(&self, hosts: &ActiveAndroidHosts) -> Result<()> {
         if self.config.application.android_main_activity.is_some() {
             return Ok(());
         }

@@ -193,7 +193,7 @@
 //! ## Extra links
 //! - xbuild: <https://github.com/rust-mobile/xbuild/blob/master/xbuild/src/command/build.rs>
 
-use super::{HotpatchModuleCache, android_host::ActiveHosts};
+use super::{HotpatchModuleCache, android_host::ActiveAndroidHosts};
 use crate::WorkspaceRustcArgs;
 use crate::{
     AndroidTools, BuildContext, BuildId, BundleFormat, DX_RUSTC_WRAPPER_ENV_VAR, DioxusConfig,
@@ -336,7 +336,7 @@ pub struct BuildArtifacts {
     pub(crate) patch_cache: Option<Arc<HotpatchModuleCache>>,
     pub(crate) depinfo: RustcDepInfo,
     pub(crate) build_id: BuildId,
-    pub(crate) android_hosts: ActiveHosts,
+    pub(crate) android_hosts: ActiveAndroidHosts,
 }
 
 impl BuildRequest {
@@ -1065,7 +1065,7 @@ impl BuildRequest {
         let mut stderr = stderr.lines();
         let mut units_compiled = 0;
         let mut emitting_error = false;
-        let mut android_hosts = ActiveHosts::default();
+        let mut android_hosts = ActiveAndroidHosts::default();
 
         loop {
             use cargo_metadata::Message;

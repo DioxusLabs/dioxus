@@ -33,7 +33,7 @@ const HOST_CRATES: [&str; 3] = [TAO, ANDROID_ACTIVITY, WINIT_ANDROID_VIEW];
 /// The host crates that were compiled in a build, by name. If there are several versions of a crate,
 /// only the newest is kept.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ActiveHosts(BTreeMap<String, HostCrate>);
+pub(crate) struct ActiveAndroidHosts(BTreeMap<String, HostCrate>);
 
 #[derive(Debug, Clone)]
 struct HostCrate {
@@ -43,7 +43,7 @@ struct HostCrate {
     manifest_path: PathBuf,
 }
 
-impl ActiveHosts {
+impl ActiveAndroidHosts {
     /// Record a compiled crate if it can host an activity.
     pub(crate) fn record(&mut self, artifact: &Artifact) {
         let id = Kid::from(PackageId {
@@ -183,8 +183,8 @@ fn parse_game_activity_version(header: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn hosts(crates: &[(&str, &str, &[&str])]) -> ActiveHosts {
-        let mut hosts = ActiveHosts::default();
+    fn hosts(crates: &[(&str, &str, &[&str])]) -> ActiveAndroidHosts {
+        let mut hosts = ActiveAndroidHosts::default();
         for (name, version, features) in crates {
             let artifact = serde_json::json!({
                 "package_id": format!("registry+https://github.com/rust-lang/crates.io-index#{name}@{version}"),
