@@ -11,6 +11,7 @@
 
 mod dioxus_document;
 mod events;
+mod global_listeners;
 mod mutation_buffer;
 mod mutation_writer;
 mod write_once_attr;
