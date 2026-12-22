@@ -193,7 +193,7 @@
 //! ## Extra links
 //! - xbuild: <https://github.com/rust-mobile/xbuild/blob/master/xbuild/src/command/build.rs>
 
-use super::HotpatchModuleCache;
+use super::{HotpatchModuleCache, android_host::ActiveHosts};
 use crate::WorkspaceRustcArgs;
 use crate::{
     AndroidTools, BuildContext, BuildId, BundleFormat, DX_RUSTC_WRAPPER_ENV_VAR, DioxusConfig,
@@ -336,6 +336,7 @@ pub struct BuildArtifacts {
     pub(crate) patch_cache: Option<Arc<HotpatchModuleCache>>,
     pub(crate) depinfo: RustcDepInfo,
     pub(crate) build_id: BuildId,
+    pub(crate) android_hosts: ActiveHosts,
 }
 
 impl BuildRequest {
@@ -998,7 +999,7 @@ impl BuildRequest {
                     .context("Failed to write assets")?;
 
                 ctx.profile_phase("Writing metadata");
-                self.write_metadata()
+                self.write_metadata(&artifacts)
                     .await
                     .context("Failed to write metadata")?;
 
@@ -1064,6 +1065,7 @@ impl BuildRequest {
         let mut stderr = stderr.lines();
         let mut units_compiled = 0;
         let mut emitting_error = false;
+        let mut android_hosts = ActiveHosts::default();
 
         loop {
             use cargo_metadata::Message;
@@ -1142,6 +1144,7 @@ impl BuildRequest {
                         target_name,
                         artifact.fresh,
                     );
+                    android_hosts.record(&artifact);
                     output_location = artifact.executable.map(Into::into);
                 }
 
@@ -1212,6 +1215,7 @@ impl BuildRequest {
             root_dir: self.root_dir(),
             patch_cache: None,
             build_id: ctx.build_id,
+            android_hosts,
         })
     }
 
@@ -1671,23 +1675,6 @@ impl BuildRequest {
         }
     }
 
-    /// The arguments that select which features cargo enables.
-    pub(crate) fn cargo_feature_arguments(&self) -> Vec<String> {
-        // Always push --no-default-features
-        let mut args = vec!["--no-default-features".to_string()];
-
-        if self.all_features {
-            args.push("--all-features".to_string());
-        }
-
-        if !self.features.is_empty() {
-            args.push("--features".to_string());
-            args.push(self.features.join(" "));
-        }
-
-        args
-    }
-
     /// Create a list of arguments for cargo builds
     ///
     /// We always use `cargo rustc` *or* `rustc` directly. This means we can pass extra flags like
@@ -1710,7 +1697,17 @@ impl BuildRequest {
         // We always run in verbose since the CLI itself is the one doing the presentation
         cargo_args.push("--verbose".to_string());
 
-        cargo_args.extend(self.cargo_feature_arguments());
+        // Always push --no-default-features
+        cargo_args.push("--no-default-features".to_string());
+
+        if self.all_features {
+            cargo_args.push("--all-features".to_string());
+        }
+
+        if !self.features.is_empty() {
+            cargo_args.push("--features".to_string());
+            cargo_args.push(self.features.join(" "));
+        }
 
         // We *always* set the package since that's discovered from cargo metadata
         cargo_args.push(String::from("-p"));
@@ -1726,7 +1723,16 @@ impl BuildRequest {
         cargo_args.push(self.executable_name().to_string());
 
         // Set offline/locked/frozen
-        cargo_args.extend(crate::verbosity_or_default().cargo_lock_arguments());
+        let lock_opts = crate::verbosity_or_default();
+        if lock_opts.frozen {
+            cargo_args.push("--frozen".to_string());
+        }
+        if lock_opts.locked {
+            cargo_args.push("--locked".to_string());
+        }
+        if lock_opts.offline {
+            cargo_args.push("--offline".to_string());
+        }
 
         // Merge in extra args. Order shouldn't really matter.
         cargo_args.extend(self.extra_cargo_args.clone());
@@ -2014,7 +2020,7 @@ impl BuildRequest {
     }
 
     /// todo(jon): use handlebars templates instead of these prebaked templates
-    async fn write_metadata(&self) -> Result<()> {
+    async fn write_metadata(&self, artifacts: &BuildArtifacts) -> Result<()> {
         // write the Info.plist file
         match self.bundle {
             BundleFormat::MacOS => {
@@ -2029,9 +2035,8 @@ impl BuildRequest {
                 std::fs::write(dest, plist)?;
             }
 
-            // AndroidManifest.xml
-            // er.... maybe even all the kotlin/java/gradle stuff?
-            BundleFormat::Android => {}
+            // The rest of the Android project is written by `build_android_app_dir`
+            BundleFormat::Android => self.write_android_activity(&artifacts.android_hosts)?,
 
             // Probably some custom format or a plist file (haha)
             // When we do the proper bundle, we'll need to do something with wix templates, I think?

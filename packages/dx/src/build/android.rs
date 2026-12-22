@@ -58,7 +58,7 @@
 //! ```
 //! Notice that we *could* feasibly build this ourselves :)
 
-use super::android_host::AndroidHost;
+use super::android_host::{ActiveHosts, AndroidHost};
 use crate::BuildRequest;
 use crate::{BuildContext, Result};
 use anyhow::{Context, bail};
@@ -177,17 +177,6 @@ impl BuildRequest {
         // Foreground service types as pipe-separated string
         let foreground_service_type = mapper.android_foreground_service_types.join("|");
 
-        // A custom activity already decides how the app is hosted
-        let host = match self.config.application.android_main_activity {
-            Some(_) => None,
-            None => Some(self.detect_android_host()?),
-        };
-
-        let mut gradle_dependencies = self.config.android.gradle_dependencies.clone();
-        if let Some(AndroidHost::GameActivity { version }) = &host {
-            gradle_dependencies.push(format!("androidx.games:games-activity:{version}"));
-        }
-
         let hbs_data = AndroidHandlebarsObjects {
             application_id: self.bundle_identifier(),
             app_name: self.bundled_app_name(),
@@ -202,7 +191,7 @@ impl BuildRequest {
             url_schemes: mapper.android_url_schemes,
             app_link_hosts: mapper.android_app_link_hosts,
             foreground_service_type,
-            gradle_dependencies,
+            gradle_dependencies: self.config.android.gradle_dependencies.clone(),
             gradle_plugins: self.config.android.gradle_plugins.clone(),
             uses_cleartext_traffic: self.config.android.application.uses_cleartext_traffic,
             app_theme: self.config.android.application.theme.clone(),
@@ -287,30 +276,12 @@ impl BuildRequest {
             manifest_xml,
         )?;
 
-        // Write the main activity manually since tao dropped support for it
-        let main_activity = match self.config.application.android_main_activity.as_deref() {
-            Some(activity) => std::fs::read_to_string(self.package_manifest_dir().join(activity))
-                .context("Failed to locate custom MainActivity.kt")?,
-            None => {
-                let template = match &host {
-                    Some(AndroidHost::NativeActivity) => {
-                        include_str!("../../assets/android/NativeMainActivity.kt.hbs")
-                    }
-                    Some(AndroidHost::GameActivity { .. }) => {
-                        include_str!("../../assets/android/GameMainActivity.kt.hbs")
-                    }
-                    Some(AndroidHost::Wry) | None => {
-                        include_str!("../../assets/android/MainActivity.kt.hbs")
-                    }
-                };
-                hbs.render_template(template, &hbs_data)?
-            }
-        };
-        write(
-            self.wry_android_kotlin_files_out_dir()
-                .join("MainActivity.kt"),
-            main_activity,
-        )?;
+        // A generated activity is written after the cargo build, by `write_android_activity`
+        if let Some(activity) = self.config.application.android_main_activity.as_deref() {
+            let main_activity = std::fs::read_to_string(self.package_manifest_dir().join(activity))
+                .context("Failed to locate custom MainActivity.kt")?;
+            write(app_kotlin_out.join("MainActivity.kt"), main_activity)?;
+        }
 
         // Write the res folder, containing stuff like default icons, colors, and menubars.
         let res = app_main.join("res");
@@ -998,6 +969,42 @@ impl BuildRequest {
         // Add the include at the end
         contents.push_str(&format!("\n{}\n", include_line));
         fs::write(settings_gradle, contents)?;
+
+        Ok(())
+    }
+
+    /// Generate the `MainActivity` that matches the crate hosting the app, unless the user provided one.
+    pub(crate) fn write_android_activity(&self, hosts: &ActiveHosts) -> Result<()> {
+        if self.config.application.android_main_activity.is_some() {
+            return Ok(());
+        }
+
+        let host = hosts.detect(self.renderer)?;
+        tracing::debug!("Using Android host {host:?} from {hosts:?}");
+
+        let template = match &host {
+            AndroidHost::Wry => include_str!("../../assets/android/MainActivity.kt.hbs"),
+            AndroidHost::NativeActivity => {
+                include_str!("../../assets/android/NativeMainActivity.kt.hbs")
+            }
+            AndroidHost::GameActivity { version } => {
+                self.ensure_gradle_dependency(
+                    &self.root_dir().join("app").join("build.gradle.kts"),
+                    &format!("implementation(\"androidx.games:games-activity:{version}\")"),
+                )?;
+                include_str!("../../assets/android/GameMainActivity.kt.hbs")
+            }
+        };
+
+        let main_activity = handlebars::Handlebars::new().render_template(
+            template,
+            &serde_json::json!({ "application_id": self.bundle_identifier() }),
+        )?;
+        std::fs::write(
+            self.wry_android_kotlin_files_out_dir()
+                .join("MainActivity.kt"),
+            main_activity,
+        )?;
 
         Ok(())
     }

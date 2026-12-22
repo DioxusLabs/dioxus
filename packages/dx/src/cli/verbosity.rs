@@ -31,18 +31,3 @@ pub struct Verbosity {
     #[clap(long, global = true, help_heading = "Manifest Options")]
     pub(crate) frozen: bool,
 }
-
-impl Verbosity {
-    /// The lockfile and network arguments to forward to cargo.
-    pub(crate) fn cargo_lock_arguments(&self) -> Vec<String> {
-        [
-            (self.frozen, "--frozen"),
-            (self.locked, "--locked"),
-            (self.offline, "--offline"),
-        ]
-        .into_iter()
-        .filter(|(enabled, _)| *enabled)
-        .map(|(_, arg)| arg.to_string())
-        .collect()
-    }
-}
