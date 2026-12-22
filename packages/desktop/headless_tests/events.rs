@@ -538,39 +538,33 @@ fn test_form_input() -> Element {
 fn test_input_serialization() -> Element {
     use_hook(|| utils::EXPECTED_EVENTS.with_mut(|x| *x += 1));
     let mut values = use_signal(Vec::new);
+    let mut standalone = use_signal(Vec::new);
 
     rsx! {
         form {
             id: "input-serialization",
-            oninput: move |event| values.write().push(event.value()),
+            oninput: move |event| values.write().push((event.value(), event.valid())),
             onmounted: move |_| async move {
-                let (invalid, formdata, validity): (usize, [usize; 2], [bool; 2]) = document::eval(
+                let (invalid, formdata): (usize, [usize; 2]) = document::eval(
                     r#"
                     const form = document.getElementById("input-serialization");
                     const [text, checkbox] = form.elements;
+                    const standalone = document.getElementById("standalone-input");
                     let invalid = 0;
                     let formdata = 0;
-                    form.addEventListener("invalid", () => invalid++, true);
+                    document.addEventListener("invalid", () => invalid++, true);
                     form.addEventListener("formdata", () => formdata++);
 
-                    // Inspect the serialized form validity before conversion to FormData in Rust.
-                    const interpreter = window.interpreter;
-                    const send = interpreter.sendSerializedEvent;
-                    const validity = [];
-                    interpreter.sendSerializedEvent = function (body) {
-                        if (body.name === "input") validity.push(body.data.valid);
-                        return send.call(this, body);
-                    };
-                    try {
-                        text.value = "a";
-                        text.dispatchEvent(new InputEvent("input", { bubbles: true, data: "a" }));
-                        const first = formdata;
-                        checkbox.checked = true;
-                        checkbox.dispatchEvent(new Event("input", { bubbles: true }));
-                        return [invalid, [first, formdata - first], validity];
-                    } finally {
-                        interpreter.sendSerializedEvent = send;
-                    }
+                    text.value = "a";
+                    text.dispatchEvent(new InputEvent("input", { bubbles: true, data: "a" }));
+                    const first = formdata;
+                    checkbox.checked = true;
+                    checkbox.dispatchEvent(new Event("input", { bubbles: true }));
+
+                    standalone.dispatchEvent(new InputEvent("input", { bubbles: true }));
+                    standalone.value = "a";
+                    standalone.dispatchEvent(new InputEvent("input", { bubbles: true, data: "a" }));
+                    return [invalid, [first, formdata - first]];
                     "#,
                 )
                 .join()
@@ -580,13 +574,23 @@ fn test_input_serialization() -> Element {
                 // Constructing FormData still fires a spurious formdata event. Allow zero
                 // if we remove that side effect, but catch duplicate serialization today.
                 assert!(formdata.iter().all(|&count| count <= 1), "{formdata:?}");
-                assert_eq!(validity, [false, true]);
-                assert_eq!(&*values.peek(), &["a", "true"]);
+                // The form is invalid until its required checkbox is checked.
+                assert_eq!(
+                    &*values.peek(),
+                    &[("a".to_string(), false), ("true".to_string(), true)]
+                );
+                // Without a form, validity is that of the target itself.
+                assert_eq!(&*standalone.peek(), &[false, true]);
                 RECEIVED_EVENTS.with_mut(|x| *x += 1);
             },
-            // A named control can shadow the form's matches method.
+            // Named controls can shadow the form's own methods.
             input { name: "matches" }
-            input { r#type: "checkbox", name: "agree", required: true }
+            input { r#type: "checkbox", name: "closest", required: true }
+        }
+        input {
+            id: "standalone-input",
+            required: true,
+            oninput: move |event| standalone.write().push(event.valid()),
         }
     }
 }

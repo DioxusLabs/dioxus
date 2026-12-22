@@ -194,10 +194,9 @@ function serializeInputEvent(
 
   // Attempt to retrieve the values from the form
   if (target instanceof HTMLElement) {
-    let values = extractSerializedFormValues(event, target);
-    contents.values = values.values;
-    contents.valid = values.valid;
+    contents.values = extractSerializedFormValues(event, target).values;
   }
+  contents.valid = isFormDataValid(event.target);
 
   if (event.target instanceof HTMLInputElement) {
     let target = event.target;
@@ -495,11 +494,28 @@ export type SerializedFileData = {
 };
 
 export function extractSerializedFormValues(event: Event, target: HTMLElement): SerializedFormData {
-  // On submit and reset the form itself can have a control named "closest".
-  const form = Element.prototype.closest.call(target, "form");
-  return form instanceof HTMLFormElement && includesFormValues(event)
-    ? retrieveFormValues(form)
-    : { values: [] };
+  const form = formOwner(target);
+  return form && includesFormValues(event) ? retrieveFormValues(form) : { values: [] };
+}
+
+// Named controls shadow a form's own properties, so call methods through the prototype.
+function formOwner(target: Element): HTMLFormElement | null {
+  if (target instanceof HTMLFormElement) {
+    return target;
+  }
+  const form = (target as { form?: unknown }).form;
+  return form instanceof HTMLFormElement
+    ? form
+    : (Element.prototype.closest.call(target, "form") as HTMLFormElement | null);
+}
+
+// Whether the target's form (or the target itself when it has no form) satisfies its
+// constraints. Unlike checkValidity(), reading :invalid does not dispatch "invalid".
+function isFormDataValid(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) {
+    return true;
+  }
+  return !Element.prototype.matches.call(formOwner(target) ?? target, ":invalid");
 }
 
 // todo: maybe encode spaces or something?
@@ -523,11 +539,7 @@ function retrieveFormValues(form: HTMLFormElement): SerializedFormData {
     }
   });
 
-  return {
-    // checkValidity() dispatches "invalid". A control named "matches" can shadow form.matches.
-    valid: Element.prototype.matches.call(form, ":valid"),
-    values: contents
-  };
+  return { values: contents };
 }
 
 export function retrieveSelectValue(target: HTMLSelectElement): string[] {
