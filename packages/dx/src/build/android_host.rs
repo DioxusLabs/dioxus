@@ -10,7 +10,7 @@ use crate::{BuildRequest, Renderer, Result};
 use anyhow::{Context, bail};
 use krates::cm::{MetadataCommand, TargetKind};
 use krates::semver::Version;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,10 +33,10 @@ const ANDROID_ACTIVITY: &str = "android-activity";
 const WINIT_ANDROID_VIEW: &str = "winit-android-view";
 const HOST_CRATES: [&str; 3] = [TAO, ANDROID_ACTIVITY, WINIT_ANDROID_VIEW];
 
-/// The host crates that are active in a build. If several versions of a crate are active,
+/// The host crates that are active in a build, by name. If several versions of a crate are active,
 /// only the newest is kept.
 #[derive(Debug, Default)]
-struct ActiveHosts(Vec<HostCrate>);
+struct ActiveHosts(BTreeMap<String, HostCrate>);
 
 #[derive(Debug)]
 struct HostCrate {
@@ -76,10 +76,11 @@ impl ActiveHosts {
                     .collect(),
             };
 
-            match hosts.0.iter_mut().find(|h| h.name == host.name) {
+            match hosts.0.get(name) {
                 Some(existing) if existing.version >= host.version => {}
-                Some(existing) => *existing = host,
-                None => hosts.0.push(host),
+                _ => {
+                    hosts.0.insert(name.to_string(), host);
+                }
             }
         }
 
@@ -89,12 +90,12 @@ impl ActiveHosts {
     /// Choose the crate that owns the activity, using an explicitly requested renderer to settle ties.
     fn select(&self, renderer: Option<Renderer>) -> Result<Option<&HostCrate>> {
         if self.0.len() <= 1 {
-            return Ok(self.0.first());
+            return Ok(self.0.values().next());
         }
 
         let matching: Vec<_> = self
             .0
-            .iter()
+            .values()
             .filter(|host| match renderer {
                 Some(Renderer::Webview) => host.name == TAO,
                 Some(Renderer::Native) => host.name != TAO,
@@ -108,11 +109,7 @@ impl ActiveHosts {
                 "Multiple crates that can host an Android activity are active: {}. Disable the ones you \
                 don't need, pick one with `--renderer`, or set `android_main_activity` in the \
                 [application] section of your Dioxus.toml.",
-                self.0
-                    .iter()
-                    .map(|host| host.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                self.0.keys().cloned().collect::<Vec<_>>().join(", ")
             ),
         }
     }
@@ -284,7 +281,7 @@ mod tests {
         );
 
         assert_eq!(hosts.0.len(), 1);
-        let host = &hosts.0[0];
+        let host = &hosts.0[ANDROID_ACTIVITY];
         assert_eq!(host.name, ANDROID_ACTIVITY);
         assert_eq!(host.version, Version::new(0, 6, 1));
         assert!(host.features.contains("native-activity"));
@@ -298,8 +295,7 @@ mod tests {
             "android-activity v0.10.0|game-activity\nandroid-activity v0.9.0|native-activity\n",
         ] {
             let hosts = ActiveHosts::parse(tree);
-            assert_eq!(hosts.0.len(), 1);
-            let host = &hosts.0[0];
+            let host = &hosts.0[ANDROID_ACTIVITY];
             assert_eq!(host.version, Version::new(0, 10, 0));
             assert_eq!(host.features, BTreeSet::from(["game-activity".to_string()]));
         }
