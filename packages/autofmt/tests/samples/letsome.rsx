@@ -5,6 +5,10 @@ fn SidebarSection() -> Element {
             "hi {url}"
         }
 
+        if let LoginMode::ExistingUser | LoginMode::NewUser = *mode.read() {
+            "Login"
+        }
+
         if val.is_empty() {
             "No content"
         }
