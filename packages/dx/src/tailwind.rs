@@ -1,10 +1,13 @@
-use crate::{CliSettings, Result, Workspace};
+use crate::{CliSettings, Result, TraceSrc, Workspace};
 use anyhow::{Context, anyhow};
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
 };
-use tokio::process::Command;
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::Command,
+};
 
 #[derive(Debug)]
 pub(crate) struct TailwindCli {
@@ -38,11 +41,26 @@ impl TailwindCli {
             .wait_with_output()
             .await?;
 
-        if !output.stderr.is_empty() {
-            tracing::warn!(
-                "Warnings while running tailwind: {}",
-                String::from_utf8_lossy(&output.stdout)
-            );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        if !output.status.success() {
+            let details = format_tailwind_output(&stdout, &stderr);
+            if details.is_empty() {
+                return Err(anyhow!(
+                    "Tailwind CSS failed with exit status {}",
+                    output.status
+                ));
+            }
+            return Err(anyhow!(
+                "Tailwind CSS failed ({}):\n{}",
+                output.status,
+                details
+            ));
+        }
+
+        if !stderr.trim().is_empty() {
+            tracing::debug!("tailwindcss: {}", stderr.trim());
         }
 
         Ok(())
@@ -54,24 +72,70 @@ impl TailwindCli {
         output_path: Option<PathBuf>,
     ) -> tokio::task::JoinHandle<Result<()>> {
         tokio::spawn(async move {
-            let Some(tailwind) = Self::autodetect(&manifest_dir, &input_path) else {
-                return Ok(());
-            };
-
-            if !tailwind.get_binary_path()?.exists() {
-                tracing::info!("Installing tailwindcss@{}", tailwind.version);
-                tailwind.install_github().await?;
+            let res = Self::serve_inner(manifest_dir, input_path, output_path).await;
+            if let Err(err) = &res {
+                tracing::error!(dx_src = ?TraceSrc::Dev, "Tailwind CSS watcher failed: {err}");
             }
-
-            // the tw watcher blocks on stdin, and `.wait()` will drop stdin
-            // unfortunately the tw watcher just deadlocks in this case, so we take the stdin manually
-            let mut proc = tailwind.run(&manifest_dir, input_path, output_path, true)?;
-            let stdin = proc.stdin.take();
-            proc.wait().await?;
-            drop(stdin);
-
-            Ok(())
+            res
         })
+    }
+
+    async fn serve_inner(
+        manifest_dir: PathBuf,
+        input_path: Option<PathBuf>,
+        output_path: Option<PathBuf>,
+    ) -> Result<()> {
+        let Some(tailwind) = Self::autodetect(&manifest_dir, &input_path) else {
+            return Ok(());
+        };
+
+        if !tailwind.get_binary_path()?.exists() {
+            tracing::info!("Installing tailwindcss@{}", tailwind.version);
+            tailwind.install_github().await?;
+        }
+
+        // the tw watcher blocks on stdin, and `.wait()` will drop stdin
+        // unfortunately the tw watcher just deadlocks in this case, so we take the stdin manually
+        let mut proc = tailwind.run(&manifest_dir, input_path, output_path, true)?;
+        let stdin = proc.stdin.take();
+        let stdout = proc.stdout.take();
+        let stderr = proc.stderr.take();
+
+        let drain_stdout = async {
+            if let Some(stdout) = stdout {
+                let mut lines = BufReader::new(stdout).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if !line.trim().is_empty() {
+                        tracing::debug!(dx_src = ?TraceSrc::Dev, "tailwindcss: {line}");
+                    }
+                }
+            }
+        };
+
+        let drain_stderr = async {
+            if let Some(stderr) = stderr {
+                let mut lines = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if is_tailwind_status_line(&line) {
+                        if !line.trim().is_empty() {
+                            tracing::debug!(dx_src = ?TraceSrc::Dev, "tailwindcss: {line}");
+                        }
+                    } else {
+                        tracing::error!(dx_src = ?TraceSrc::Dev, "tailwindcss: {line}");
+                    }
+                }
+            }
+        };
+
+        let (_, _, status) = tokio::join!(drain_stdout, drain_stderr, proc.wait());
+        drop(stdin);
+
+        let status = status?;
+        if !status.success() {
+            return Err(anyhow!("Tailwind CSS watcher exited with {status}"));
+        }
+
+        Ok(())
     }
 
     /// Use the correct tailwind version based on the manifest directory.
@@ -130,14 +194,17 @@ impl TailwindCli {
         }
 
         tracing::debug!("Spawning tailwindcss@{} with args: {:?}", self.version, {
-            [
+            let mut args = vec![
                 binary_path.to_string_lossy().to_string(),
                 "--input".to_string(),
                 input_path.to_string_lossy().to_string(),
                 "--output".to_string(),
                 output_path.to_string_lossy().to_string(),
-                "--watch".to_string(),
-            ]
+            ];
+            if watch {
+                args.push("--watch".to_string());
+            }
+            args
         });
 
         let mut cmd = Command::new(binary_path);
@@ -150,8 +217,8 @@ impl TailwindCli {
             .current_dir(manifest_dir)
             .kill_on_drop(true)
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()?;
 
         Ok(proc)
@@ -257,5 +324,56 @@ impl TailwindCli {
             self.version,
             self.downloaded_bin_name()?
         ))
+    }
+}
+
+fn format_tailwind_output(stdout: &str, stderr: &str) -> String {
+    match (stdout.trim(), stderr.trim()) {
+        ("", "") => String::new(),
+        ("", err) => err.to_string(),
+        (out, "") => out.to_string(),
+        (out, err) => format!("{err}\n{out}"),
+    }
+}
+
+fn is_tailwind_status_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.is_empty()
+        || trimmed.starts_with("≈ tailwindcss")
+        || trimmed.starts_with("Done in ")
+        || trimmed == "Rebuilding..."
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_tailwind_output_prefers_stderr_and_skips_empty() {
+        assert_eq!(format_tailwind_output("", ""), "");
+        assert_eq!(format_tailwind_output("  \n", "  \n"), "");
+        assert_eq!(
+            format_tailwind_output("", " Error: bad css \n"),
+            "Error: bad css"
+        );
+        assert_eq!(format_tailwind_output("out\n", ""), "out");
+        assert_eq!(format_tailwind_output("out\n", "err\n"), "err\nout");
+    }
+
+    #[test]
+    fn is_tailwind_status_line_classifies_banner_vs_errors() {
+        assert!(is_tailwind_status_line(""));
+        assert!(is_tailwind_status_line("   "));
+        assert!(is_tailwind_status_line("≈ tailwindcss v4.3.5"));
+        assert!(is_tailwind_status_line("Done in 67ms"));
+        assert!(is_tailwind_status_line("Rebuilding..."));
+
+        assert!(!is_tailwind_status_line("\x1b[31mError:\x1b[39m"));
+        assert!(!is_tailwind_status_line(
+            "│ Error: Cannot apply unknown utility class `nonexistent-utility`"
+        ));
+        assert!(!is_tailwind_status_line(
+            "CssSyntaxError: tailwind.css:2:1: Missing closing }"
+        ));
     }
 }
