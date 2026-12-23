@@ -1,5 +1,12 @@
 use clap::Parser;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+
+pub static VERBOSITY: OnceLock<Verbosity> = OnceLock::new();
+
+pub fn verbosity_or_default() -> Verbosity {
+    VERBOSITY.get().cloned().unwrap_or_default()
+}
 
 #[derive(Parser, Clone, Debug, Default)]
 pub struct Verbosity {

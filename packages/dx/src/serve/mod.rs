@@ -84,7 +84,7 @@ pub(crate) async fn serve_all(args: ServeArgs, tracer: &TraceController) -> Resu
         // Use biased so the tracer wins in log emits vs all others
         let msg = tokio::select! {
             biased;
-            msg = tracer.wait() => msg,
+            log = tracer.wait() => ServeUpdate::TracingLog { log },
             msg = builder.wait() => msg,
             msg = devserver.wait() => msg,
             msg = screen.wait() => msg,

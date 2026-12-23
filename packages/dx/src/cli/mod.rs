@@ -16,6 +16,7 @@ pub(crate) mod run;
 pub(crate) mod serve;
 pub(crate) mod shell_completions;
 pub(crate) mod target;
+mod telemetry;
 pub(crate) mod translate;
 pub(crate) mod update;
 pub(crate) mod verbosity;
@@ -23,9 +24,9 @@ pub(crate) mod verbosity;
 pub(crate) use build::*;
 pub(crate) use serve::*;
 pub(crate) use target::*;
+pub(crate) use telemetry::Anonymized;
 pub(crate) use verbosity::*;
 
-use crate::Anonymized;
 use crate::platform_override::CommandWithPlatformOverrides;
 use crate::{Error, StructuredOutput, error::Result};
 use clap::builder::styling::{AnsiColor, Effects, Style, Styles};
