@@ -95,26 +95,62 @@ pub async fn run(mut virtual_dom: VirtualDom, web_config: Config) -> ! {
         #[cfg(feature = "hydrate")]
         {
             use dioxus_fullstack_core::HydrationContext;
+            use wasm_bindgen::JsCast;
+            use wasm_bindgen::JsValue;
 
-            // Get the initial hydration data from the client
+            // Get the initial hydration data from the client.
+            //
+            // `atob` throws if `window.initial_dioxus_hydration_data` is
+            // undefined (e.g. a missing or CSP-blocked script) or if the
+            // payload is not valid base64. We catch that here and return
+            // `null`, then handle the absence on the Rust side by falling
+            // back to a client-side render instead of panicking.
             #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
                 export function get_initial_hydration_data() {
-                    const decoded = atob(window.initial_dioxus_hydration_data);
-                    return Uint8Array.from(decoded, (c) => c.charCodeAt(0))
+                    try {
+                        const encoded = window.initial_dioxus_hydration_data;
+                        if (encoded == null) {
+                            return null;
+                        }
+                        const decoded = atob(encoded);
+                        return Uint8Array.from(decoded, (c) => c.charCodeAt(0));
+                    } catch (e) {
+                        return null;
+                    }
                 }
+                // The debug getters cannot throw across the JS boundary because
+                // the Rust signature already accepts `Option<Vec<String>>` —
+                // missing or undefined globals simply decode to `None` and
+                // array payloads to `Vec<String>` via wasm_bindgen's built-in
+                // marshalling. We still guard against undefined globals so a
+                // missing hydration payload does not surface a `TypeError`.
                 export function get_initial_hydration_debug_types() {
-                    return window.initial_dioxus_hydration_debug_types;
+                    return window.initial_dioxus_hydration_debug_types == null
+                        ? null
+                        : window.initial_dioxus_hydration_debug_types;
                 }
                 export function get_initial_hydration_debug_locations() {
-                    return window.initial_dioxus_hydration_debug_locations;
+                    return window.initial_dioxus_hydration_debug_locations == null
+                        ? null
+                        : window.initial_dioxus_hydration_debug_locations;
                 }
             "#)]
             extern "C" {
-                fn get_initial_hydration_data() -> js_sys::Uint8Array;
+                #[wasm_bindgen(catch)]
+                fn get_initial_hydration_data() -> Result<JsValue, JsValue>;
                 fn get_initial_hydration_debug_types() -> Option<Vec<String>>;
                 fn get_initial_hydration_debug_locations() -> Option<Vec<String>>;
             }
-            let hydration_data = get_initial_hydration_data().to_vec();
+
+            // Decode the initial hydration payload. Treat any failure
+            // (missing global, invalid base64, thrown JS error, or a
+            // `null`/`undefined` result) as "no payload" and fall back to a
+            // client-side render rather than panicking on a dead page.
+            let hydration_payload: Option<Vec<u8>> = match get_initial_hydration_data() {
+                Ok(value) if value.is_null() || value.is_undefined() => None,
+                Ok(value) => value.unchecked_into::<js_sys::Uint8Array>().to_vec().into(),
+                Err(_) => None,
+            };
 
             // If we are running in debug mode, also get the debug types and locations
             #[cfg(debug_assertions)]
@@ -126,33 +162,73 @@ pub async fn run(mut virtual_dom: VirtualDom, web_config: Config) -> ! {
             #[cfg(not(debug_assertions))]
             let debug_locations = None;
 
-            let server_data =
-                HydrationContext::from_serialized(&hydration_data, debug_types, debug_locations);
-            // If the server serialized an error into the root suspense boundary, throw it into the root scope
-            if let Some(error) = server_data.error_entry().get().ok().flatten() {
-                virtual_dom.in_runtime(|| virtual_dom.runtime().throw_error(ScopeId::APP, error));
-            }
-            server_data.in_context(|| {
-                virtual_dom.in_scope(ScopeId::ROOT, || {
-                    // Provide a hydration compatible create error boundary method
-                    dioxus_vdom::provide_create_error_boundary(
-                        dioxus_fullstack_core::init_error_boundary,
-                    );
-                    #[cfg(feature = "document")]
-                    document::init_fullstack_document();
-                });
-                // Build the vdom without emitting mutations: the SSR DOM is
-                // already in place, so hydration binds it afterward.
-                virtual_dom.rebuild_in_place();
-            });
-
-            let rx = websys_dom.rehydrate(&mut virtual_dom).unwrap();
-            hydration_receiver = Some(rx);
-
-            #[cfg(feature = "mounted")]
+            // If the payload is missing or corrupt we cannot hydrate. Log
+            // and fall through to the client-side render path below.
+            let server_data = match hydration_payload
+                .as_deref()
+                .map(|data| HydrationContext::from_serialized(data, debug_types, debug_locations))
             {
-                // Flush any mounted events that were queued up while hydrating
-                websys_dom.flush_queued_mounted_events();
+                Some(Ok(ctx)) => Some(ctx),
+                Some(Err(err)) => {
+                    tracing::error!(
+                        "Dioxus hydration data is missing or invalid; falling back to a client-side render: {err:?}"
+                    );
+                    None
+                }
+                None => {
+                    tracing::error!(
+                        "Dioxus hydration data is missing or invalid; falling back to a client-side render"
+                    );
+                    None
+                }
+            };
+
+            if let Some(server_data) = server_data {
+                // If the server serialized an error into the root suspense boundary, throw it into the root scope
+                if let Some(error) = server_data.error_entry().get().ok().flatten() {
+                    virtual_dom
+                        .in_runtime(|| virtual_dom.runtime().throw_error(ScopeId::APP, error));
+                }
+                server_data.in_context(|| {
+                    virtual_dom.in_scope(ScopeId::ROOT, || {
+                        // Provide a hydration compatible create error boundary method
+                        dioxus_vdom::provide_create_error_boundary(
+                            dioxus_fullstack_core::init_error_boundary,
+                        );
+                        #[cfg(feature = "document")]
+                        document::init_fullstack_document();
+                    });
+                    // Build the vdom without emitting mutations: the SSR DOM is
+                    // already in place, so hydration binds it afterward.
+                    virtual_dom.rebuild_in_place();
+                });
+
+                // `rehydrate` may fail if the server-rendered DOM shape does
+                // not match what the client VDOM expects. We log the error
+                // and continue with `hydration_receiver = None` instead of
+                // panicking: the surrounding render loop is already wired
+                // for that, and a full vdom-discard-and-rebuild recovery is
+                // out of scope for this change. A future PR should rebuild
+                // the VirtualDom and re-mount when a rehydrate mismatch is
+                // detected.
+                match websys_dom.rehydrate(&mut virtual_dom) {
+                    Ok(rx) => hydration_receiver = Some(rx),
+                    Err(err) => {
+                        tracing::error!("Dioxus rehydration failed: {err:?}");
+                    }
+                }
+
+                #[cfg(feature = "mounted")]
+                {
+                    // Flush any mounted events that were queued up while hydrating
+                    websys_dom.flush_queued_mounted_events();
+                }
+            } else {
+                // No usable hydration payload — fall through to a
+                // client-side render so the page still mounts instead of
+                // being dead.
+                virtual_dom.rebuild(&mut websys_dom);
+                websys_dom.flush_edits();
             }
         }
         #[cfg(not(feature = "hydrate"))]
