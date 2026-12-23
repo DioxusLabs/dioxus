@@ -1680,6 +1680,7 @@ impl AppBuilder {
         // Map the editor to its binary and URL scheme
         let (editor_binary, url_scheme) = match preferred_editor {
             SupportedEditor::Vscode => ("code", "vscode"),
+            SupportedEditor::Vscodium => ("codium", "vscodium"),
             SupportedEditor::Cursor => ("cursor", "cursor"),
         };
 
