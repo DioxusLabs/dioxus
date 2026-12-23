@@ -162,9 +162,16 @@ pub fn unparse_expr(expr: &Expr, src: &str, cfg: &IndentOptions) -> String {
 /// This creates a new temporary file, parses the expression into it, and then formats the file.
 /// This is a bit of a hack, but dtonlay doesn't want to support this very simple usecase, forcing us to clone the expr
 pub fn unparse_inner(expr: &Expr) -> String {
-    let file = wrapped(expr);
-    let wrapped = prettyplease::unparse(&file);
-    unwrapped(wrapped)
+    let formatted = unwrapped(prettyplease::unparse(&wrapped(expr)));
+    if let Expr::Let(_) = expr {
+        return formatted
+            .strip_prefix("if ")
+            .and_then(|s| s.strip_suffix("{}"))
+            .expect("expected an empty if expression")
+            .trim_end()
+            .to_owned();
+    }
+    formatted
 }
 
 /// Unparse a pattern into a properly formatted string using prettyplease.
@@ -214,17 +221,20 @@ fn unwrapped(raw: String) -> String {
 }
 
 fn wrapped(expr: &Expr) -> File {
+    // A standalone let statement rejects top-level or-patterns. Preserve
+    // the condition's context until prettyplease has formatted it.
+    let body = match expr {
+        Expr::Let(_) => quote::quote!(if #expr {}),
+        _ => quote::quote!(#expr;),
+    };
     File {
         shebang: None,
         attrs: vec![],
-        items: vec![
-            //
-            Item::Verbatim(quote::quote! {
-                fn main() {
-                    #expr;
-                }
-            }),
-        ],
+        items: vec![Item::Verbatim(quote::quote! {
+            fn main() {
+                #body
+            }
+        })],
     }
 }
 
