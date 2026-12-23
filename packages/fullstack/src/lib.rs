@@ -43,6 +43,11 @@ pub use http::StatusCode;
 pub mod encoding;
 pub use encoding::*;
 
+#[doc(hidden)]
+pub mod path_param;
+#[doc(hidden)]
+pub use path_param::*;
+
 pub mod lazy;
 pub use lazy::*;
 
