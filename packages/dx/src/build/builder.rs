@@ -470,6 +470,12 @@ impl AppBuilder {
         // A full rebuild resets all accumulated hotpatch state — the fat binary is a clean baseline.
         self.modified_crates.clear();
         self.profile_spans.clear();
+        // A replacement may trigger a retry after initial tool verification failed
+        // or was interrupted, before prebuild created the session files.
+        if mode == BuildMode::Base && !self.build.link_args_file().is_file() {
+            self.start(mode, build_id);
+            return;
+        }
         self.build_task = tokio::spawn({
             let request = self.build.clone();
             let tx = self.tx.clone();
@@ -709,6 +715,19 @@ impl AppBuilder {
     ///
     /// Also wipes away the entropy executables if they exist.
     pub(crate) async fn soft_kill(&mut self) {
+        self.stop_child().await;
+
+        // ProcessExited may already have taken the child. A replacement still
+        // needs a fresh launch copy of the newly packaged executable.
+        if let Some(entropy_app_exe) = self.entropy_app_exe.take() {
+            _ = std::fs::remove_file(entropy_app_exe);
+        }
+        if let Some(spawn_handle) = self.spawn_handle.take() {
+            spawn_handle.abort();
+        }
+    }
+
+    async fn stop_child(&mut self) {
         use futures_util::FutureExt;
 
         // Kill any running executables on Windows
@@ -742,16 +761,6 @@ impl AppBuilder {
             _ = process.wait().fuse() => {}
             _ = tokio::time::sleep(std::time::Duration::from_millis(1000)).fuse() => {}
         };
-
-        // Wipe out the entropy executables if they exist
-        if let Some(entropy_app_exe) = self.entropy_app_exe.take() {
-            _ = std::fs::remove_file(entropy_app_exe);
-        }
-
-        // Abort the spawn handle monitoring task if it exists
-        if let Some(spawn_handle) = self.spawn_handle.take() {
-            spawn_handle.abort();
-        }
     }
 
     /// Apply the artifacts produced by a thin (hotpatch) build to the currently running app and

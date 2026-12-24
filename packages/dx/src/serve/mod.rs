@@ -100,12 +100,19 @@ pub(crate) async fn serve_all(args: ServeArgs, tracer: &TraceController) -> Resu
             }
 
             ServeUpdate::RequestRebuild => {
+                let preserve_client_rsx = builder.prebuilt_client_unchanged();
+                if builder.target_args.has_prebuilt()
+                    && let Err(err) = builder.recreate_build_requests(preserve_client_rsx).await
+                {
+                    tracing::warn!("Skipping rebuild: failed to refresh prebuilt inputs: {err}");
+                    continue;
+                }
                 // The spacing here is important-ish: we want
                 // `Full rebuild:` to line up with
                 // `Hotreloading:` to keep the alignment during long edit sessions
                 // `Hot-patching:` to keep the alignment during long edit sessions
                 tracing::info!("Full rebuild: triggered manually");
-                builder.full_rebuild().await;
+                builder.full_rebuild(preserve_client_rsx).await;
                 devserver.send_reload_start().await;
                 devserver.start_build().await;
             }
@@ -193,7 +200,7 @@ pub(crate) async fn serve_all(args: ServeArgs, tracer: &TraceController) -> Resu
 
                                     if let Some(_patching) = err.downcast_ref::<PatchError>() {
                                         tracing::info!("Starting full rebuild: {err}");
-                                        builder.full_rebuild().await;
+                                        builder.full_rebuild(false).await;
                                         devserver.send_reload_start().await;
                                         devserver.start_build().await;
                                     }
@@ -273,7 +280,7 @@ pub(crate) async fn serve_all(args: ServeArgs, tracer: &TraceController) -> Resu
                     tracing::warn!(
                         "Opening a native app with hotpatching enabled requires a full rebuild..."
                     );
-                    builder.full_rebuild().await;
+                    builder.full_rebuild(false).await;
                     devserver.send_reload_start().await;
                     devserver.start_build().await;
                 } else if let Err(err) = builder.open_all(&devserver, true).await {

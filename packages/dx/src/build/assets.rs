@@ -486,6 +486,14 @@ fn find_wasm_symbol_offsets<'a, R: ReadRef<'a>>(
 /// Also extracts Android/Swift plugin metadata for FFI bindings.
 pub(crate) async fn extract_symbols_from_file(path: impl AsRef<Path>) -> Result<AppManifest> {
     let path = path.as_ref();
+    extract_symbols_with_sidecars(path, path).await
+}
+
+/// Read debug sidecars next to the original executable, but only patch the working copy.
+pub(super) async fn extract_symbols_with_sidecars(
+    path: &Path,
+    original: &Path,
+) -> Result<AppManifest> {
     let mut file =
         open_file_for_writing_with_timeout(path, OpenOptions::new().write(true).read(true)).await?;
 
@@ -497,7 +505,7 @@ pub(crate) async fn extract_symbols_from_file(path: impl AsRef<Path>) -> Result<
         let read_cache = ReadCache::new(&mut reader);
         let object_file = object::File::parse(&read_cache)?;
         (
-            find_symbol_offsets(path, &file_contents, &object_file)?,
+            find_symbol_offsets(original, &file_contents, &object_file)?,
             object_file.format(),
         )
     };

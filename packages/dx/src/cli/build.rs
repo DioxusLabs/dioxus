@@ -1,8 +1,8 @@
 use dx_wire_format::StructuredBuildArtifacts;
 
 use crate::{
-    Anonymized, AppBuilder, BuildArtifacts, BuildId, BuildMode, BuildRequest, BundleFormat,
-    Platform, TargetArgs, Workspace, cli::*,
+    Anonymized, AppBuilder, ArtifactSource, BuildArtifacts, BuildId, BuildMode, BuildRequest,
+    BundleFormat, Platform, TargetArgs, Workspace, cli::*,
 };
 
 /// Build the Rust Dioxus app and all of its assets.
@@ -74,6 +74,30 @@ pub struct BuildTargets {
 }
 
 impl CommandWithPlatformOverrides<BuildArgs> {
+    pub(crate) fn has_prebuilt(&self) -> bool {
+        self.with_client_or_shared(|args| args.build_arguments.prebuilt_exe.is_some())
+            || self.with_server_or_shared(|args| args.build_arguments.prebuilt_exe.is_some())
+    }
+
+    pub(crate) fn inherit_prebuilt_platforms(&mut self) {
+        // Platform::update_from_arg_matches resets an omitted alias to Unknown. In
+        // `--web @client --prebuilt-exe ...` the client still needs the shared platform.
+        if !self.has_prebuilt() {
+            return;
+        }
+        if let Some(client) = &mut self.client
+            && client.build_arguments.platform == Platform::Unknown
+        {
+            client.build_arguments.platform = self.shared.build_arguments.platform;
+        }
+        if let Some(server) = &mut self.server
+            && server.build_arguments.platform == Platform::Unknown
+            && server.build_arguments.bundle.is_none()
+        {
+            server.build_arguments.platform = Platform::Server;
+        }
+    }
+
     /// We need to decompose the combined `BuildArgs` into the individual targets that we need to build.
     ///
     /// Only in a few cases do we spin out an additional server binary:
@@ -102,16 +126,50 @@ impl CommandWithPlatformOverrides<BuildArgs> {
     ///
     /// Currently it is not possible to serve the server without the client, but this could be added in the future.
     pub async fn into_targets(mut self) -> Result<BuildTargets> {
-        let workspace = Workspace::current().await?;
-
-        // do some logging to ensure dx matches the dioxus version since we're not always API compatible
-        workspace.check_dioxus_version_against_cli();
-
+        self.inherit_prebuilt_platforms();
+        if self.has_prebuilt()
+            && (self.shared.fat_binary
+                || self.client.as_ref().is_some_and(|args| args.fat_binary)
+                || self.server.as_ref().is_some_and(|args| args.fat_binary))
+        {
+            anyhow::bail!(
+                "--prebuilt-exe cannot be used with --fat-binary; hot-patching requires dx to compile the app"
+            );
+        }
         // The client args are the `@client` arguments, or the shared build arguments if @client is not specified.
         let client_args = &self.client.as_ref().unwrap_or(&self.shared).build_arguments;
 
-        // Create the client build request
-        let client = BuildRequest::new(client_args, workspace.clone()).await?;
+        // A mixed build still needs Cargo's resolved dependency graph for the compiled target.
+        let may_infer_cargo_server = self.server.is_none()
+            && client_args.platform != Platform::Server
+            && self.shared.build_arguments.prebuilt_exe.is_none();
+        let explicit_cargo_server = self
+            .server
+            .as_ref()
+            .is_some_and(|s| s.build_arguments.prebuilt_exe.is_none())
+            || (may_infer_cargo_server && self.shared.fullstack == Some(true));
+        let without_deps = client_args.prebuilt_exe.is_some() && !explicit_cargo_server;
+        let mut workspace = if without_deps {
+            Workspace::current_without_deps().await?
+        } else if self.has_prebuilt() {
+            Workspace::current_mixed().await?
+        } else {
+            Workspace::current().await?
+        };
+        // Only feature-based fullstack inference can reveal a Cargo server after loading
+        // the client. Report version diagnostics once, even when client selection fails.
+        let mut client = BuildRequest::new(client_args, workspace.clone())
+            .await
+            .inspect_err(|_| workspace.check_dioxus_version_against_cli())?;
+        if without_deps && may_infer_cargo_server && client.fullstack_feature_enabled() {
+            workspace = Workspace::current_mixed().await?;
+            let mut resolved_args = client_args.clone();
+            resolved_args.session_cache_dir = Some(client.session_cache_dir.clone());
+            client = BuildRequest::new(&resolved_args, workspace.clone())
+                .await
+                .inspect_err(|_| workspace.check_dioxus_version_against_cli())?;
+        }
+        workspace.check_dioxus_version_against_cli();
 
         // Create the server build request if needed
         let mut server = None;
@@ -146,6 +204,45 @@ impl CommandWithPlatformOverrides<BuildArgs> {
                     args.target = Some(target_lexicon::Triple::host());
                     server = Some(BuildRequest::new(&args, workspace.clone()).await?);
                 }
+            }
+        }
+
+        if let Some(server) = &server
+            && self.has_prebuilt()
+            && client.main_exe() == server.main_exe()
+        {
+            anyhow::bail!(
+                "Client and server would write the same executable. Specify distinct platforms with @client and @server --server"
+            );
+        }
+        if let ArtifactSource::Prebuilt { exe } = &client.artifact_source
+            && let Some(ArtifactSource::Prebuilt { exe: other }) =
+                server.as_ref().map(|s| &s.artifact_source)
+            && same_file::is_same_file(exe, other)?
+        {
+            anyhow::bail!(
+                "The client and server need their own executables. Pass them with `@client --prebuilt-exe <client> @server --prebuilt-exe <server>`"
+            );
+        }
+
+        // Check both inputs before either target can clear or populate its output directory.
+        let targets = std::iter::once(&client).chain(server.as_ref());
+        if self.has_prebuilt() {
+            let dir = client.package_manifest_dir();
+            let app = &client.config.application;
+            if crate::TailwindCli::autodetect(&dir, &app.tailwind_input).is_some() {
+                let output =
+                    dir.join(app.tailwind_output.as_deref().unwrap_or_else(|| {
+                        std::path::Path::new(crate::TailwindCli::DEFAULT_OUTPUT)
+                    }));
+                for input in targets.clone() {
+                    input.artifact_source.check_output(&output)?;
+                }
+            }
+        }
+        for input in targets.clone() {
+            for target in targets.clone() {
+                input.artifact_source.check_build_outputs(target)?;
             }
         }
 

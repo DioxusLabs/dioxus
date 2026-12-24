@@ -272,6 +272,238 @@ pub(crate) struct BuildRequest {
     pub(crate) session_cache_dir: PathBuf,
     pub(crate) raw_json_diagnostics: bool,
     pub(crate) windows_subsystem: Option<String>,
+    pub(crate) artifact_source: ArtifactSource,
+}
+
+/// Where the executable of a build comes from.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ArtifactSource {
+    /// dx compiles it with `cargo rustc`.
+    Cargo,
+
+    /// It was compiled outside dx, for example by another build system. dx packages a copy of it.
+    Prebuilt { exe: PathBuf },
+}
+
+impl ArtifactSource {
+    pub(crate) fn prebuilt_exe(&self) -> Option<&Path> {
+        match self {
+            Self::Cargo => None,
+            Self::Prebuilt { exe } => Some(exe),
+        }
+    }
+
+    fn from_args(args: &TargetArgs) -> Result<Self> {
+        let Some(exe) = &args.prebuilt_exe else {
+            return Ok(Self::Cargo);
+        };
+        if args.platform == Platform::Android || args.bundle == Some(BundleFormat::Android) {
+            bail!(
+                "--prebuilt-exe is not supported on Android: dx needs Cargo and linker output to identify the activity host and bundle native libraries"
+            );
+        }
+        if !exe.is_file() {
+            bail!("--prebuilt-exe {} is not a file", exe.display());
+        }
+        Ok(Self::Prebuilt { exe: exe.clone() })
+    }
+
+    pub(crate) fn check_output(&self, output: &Path) -> Result<()> {
+        if let Self::Prebuilt { exe } = self
+            && output.try_exists()?
+        {
+            let dest = output.canonicalize()?;
+            if exe.canonicalize()?.starts_with(&dest)
+                || std::path::absolute(exe)?.starts_with(std::path::absolute(output)?)
+                || (output.is_file() && same_file::is_same_file(exe, output)?)
+            {
+                bail!(
+                    "--prebuilt-exe {} would be overwritten by dx; move it outside {}",
+                    exe.display(),
+                    output.display()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// dx writes assets, manifests and platform metadata in place. An existing
+    /// hard link or symlink in the output tree can alias an otherwise external input.
+    pub(crate) fn check_output_tree(&self, root: &Path) -> Result<()> {
+        let Self::Prebuilt { exe } = self else {
+            return Ok(());
+        };
+        if !root.try_exists()? {
+            return Ok(());
+        }
+        self.check_output(root)?;
+        let input = same_file::Handle::from_path(exe)?;
+        for entry in walkdir::WalkDir::new(root).follow_links(true).min_depth(1) {
+            let entry = match entry {
+                Err(err)
+                    if err
+                        .io_error()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                {
+                    continue;
+                }
+                other => other?,
+            };
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let output = match same_file::Handle::from_path(entry.path()) {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                other => other?,
+            };
+            if output == input {
+                bail!(
+                    "--prebuilt-exe {} would be overwritten by dx through {}",
+                    exe.display(),
+                    entry.path().display()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_bundle_copy(&self, source: &Path, destination: &Path) -> Result<()> {
+        if matches!(self, Self::Cargo) || !destination.try_exists()? {
+            return Ok(());
+        }
+        self.check_output(destination)?;
+        // dircpy overwrites existing files in place, including links to an input
+        // outside the destination. Only inspect paths the copy will actually write.
+        if source.is_dir() {
+            for entry in walkdir::WalkDir::new(source).min_depth(1) {
+                let entry = entry?;
+                self.check_output(&destination.join(entry.path().strip_prefix(source)?))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_build_outputs(&self, target: &BuildRequest) -> Result<()> {
+        if matches!(self, Self::Cargo) {
+            return Ok(());
+        }
+        self.check_output_tree(&target.platform_dir())?;
+        self.check_output_tree(&target.session_cache_dir())?;
+        if target.artifact_source == Self::Cargo {
+            // These flags can redirect rustc output away from Cargo's metadata paths.
+            // Ask for a workspace-wide setting so both commands see the same directories.
+            if let Some(flag) = target
+                .extra_cargo_args
+                .iter()
+                .filter_map(|arg| arg.split('=').next())
+                .find(|flag| {
+                    matches!(
+                        *flag,
+                        "--target-dir"
+                            | "--manifest-path"
+                            | "--lockfile-path"
+                            | "--target"
+                            | "--build-dir"
+                            | "--artifact-dir"
+                            | "--out-dir"
+                            | "--config"
+                    )
+                })
+            {
+                bail!(
+                    "Cannot check --prebuilt-exe for output collisions with `{flag}` in --cargo-args. Use CARGO_TARGET_DIR or .cargo/config.toml for mixed builds"
+                );
+            }
+            if target.extra_rustc_args.iter().any(|arg| {
+                arg.starts_with("-o") || arg.starts_with("--out-dir") || arg.starts_with("--emit")
+            }) {
+                bail!(
+                    "Cannot check --prebuilt-exe for output collisions with output overrides in --rustc-args"
+                );
+            }
+            let profile = match target.profile.as_str() {
+                "dev" | "test" => "debug",
+                "bench" => "release",
+                other => other,
+            };
+            let check_profile = |dir: &Path| -> Result<()> {
+                let output = dir.join(target.triple.to_string()).join(profile);
+                self.check_cargo_output(&output, target.executable_name(), target.executable_type())
+            };
+            check_profile(&target.target_dir)?;
+            check_profile(&target.workspace.build_dir)?;
+            // cargo rustc runs in the package, where a relative CARGO_TARGET_DIR
+            // or member-local .cargo/config.toml can select different directories.
+            if target.crate_dir() != std::env::current_dir()? {
+                let metadata = krates::cm::MetadataCommand::new()
+                    .current_dir(target.crate_dir())
+                    .no_deps()
+                    .other_options(vec!["--offline".to_string()])
+                    .exec()?;
+                check_profile(metadata.target_directory.as_std_path())?;
+                if let Some(dir) = metadata.build_directory {
+                    check_profile(dir.as_std_path())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_cargo_output(&self, profile: &Path, name: &str, kind: TargetKind) -> Result<()> {
+        // Different binaries can share a profile. Protect the selected executable,
+        // its sidecars and Cargo's hashed copy, not every binary in that directory.
+        let (output, hashed) = if kind == TargetKind::Example {
+            (profile.join("examples"), profile.join("examples"))
+        } else {
+            (profile.to_owned(), profile.join("deps"))
+        };
+        for suffix in ["", ".exe", ".wasm", ".d", ".pdb"] {
+            self.check_output(&output.join(format!("{name}{suffix}")))?;
+        }
+        let crate_name = name.replace('-', "_");
+        self.check_output(&output.join(format!("{crate_name}.pdb")))?;
+        if hashed.try_exists()? {
+            let prefix = format!("{crate_name}-");
+            for entry in std::fs::read_dir(hashed)? {
+                let entry = entry?;
+                if entry
+                    .file_name()
+                    .to_string_lossy()
+                    .strip_prefix(&prefix)
+                    .and_then(|rest| rest.split('.').next())
+                    .is_some_and(|hash| {
+                        hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+                {
+                    self.check_output(&entry.path())?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Use a private directory per invocation: roles can have identical filenames and a
+/// previous staged copy can itself be the input. Asset extraction and stripping mutate it.
+fn stage_prebuilt(parent: &Path, exe: &Path) -> Result<(TempDir, PathBuf)> {
+    let dir = tempfile::Builder::new()
+        .prefix(".prebuilt-")
+        .tempdir_in(parent)?;
+    let staged = dir
+        .path()
+        .join(exe.file_name().context("Missing prebuilt filename")?);
+    std::fs::copy(exe, &staged)
+        .with_context(|| format!("Failed to copy prebuilt executable {}", exe.display()))?;
+    let mut permissions = std::fs::metadata(&staged)?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(permissions.mode() | 0o200);
+    }
+    #[cfg(windows)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&staged, permissions)?;
+    Ok((dir, staged))
 }
 
 /// dx can produce different "modes" of a build. A "regular" build is a "base" build. The Fat and Thin
@@ -358,6 +590,7 @@ impl BuildRequest {
     /// Note: Build requests are typically created only when the CLI is invoked or when significant
     /// changes are detected in the `Cargo.toml` (e.g., features added or removed).
     pub(crate) async fn new(args: &TargetArgs, workspace: Arc<Workspace>) -> Result<Self> {
+        let artifact_source = ArtifactSource::from_args(args)?;
         let crate_package = workspace.find_main_package(args.package.clone())?;
 
         let target_kind = match args.example.is_some() {
@@ -923,6 +1156,7 @@ impl BuildRequest {
             apple_team_id: args.apple_team_id.clone(),
             raw_json_diagnostics: args.raw_json_diagnostics,
             windows_subsystem: args.windows_subsystem.clone(),
+            artifact_source,
         })
     }
 
@@ -972,13 +1206,24 @@ impl BuildRequest {
     }
 
     pub(crate) async fn build(&self, ctx: BuildContext) -> Result<BuildArtifacts> {
+        if self.artifact_source != ArtifactSource::Cargo && !matches!(ctx.mode, BuildMode::Base) {
+            bail!(
+                "Hot-patching requires dx to compile the app. Remove --fat-binary or use `dx serve --hot-patch false` with --prebuilt-exe"
+            );
+        }
         match &ctx.mode {
             // In hotpatch mode, we use the dedicated hotpatch flow
             BuildMode::Thin { .. } => self.compile_workspace_hotpatch(&ctx).await,
 
             // In base/fat mode, we do the full chain with a root `cargo rustc`
             BuildMode::Base | BuildMode::Fat => {
-                let mut artifacts = self.cargo_build(&ctx).await?;
+                let (mut artifacts, staging) = match &self.artifact_source {
+                    ArtifactSource::Cargo => (self.cargo_build(&ctx).await?, None),
+                    ArtifactSource::Prebuilt { exe } => {
+                        let (dir, staged) = stage_prebuilt(&self.internal_out_dir(), exe)?;
+                        (self.prebuilt_build(&ctx, staged).await?, Some(dir))
+                    }
+                };
 
                 ctx.profile_phase("Post-processing executable");
                 self.post_process_executable(&artifacts).await?;
@@ -987,6 +1232,12 @@ impl BuildRequest {
                 self.write_executable(&ctx, &mut artifacts)
                     .await
                     .context("Failed to write executable")?;
+
+                // Structured output names the original compiler artifact, not the temporary copy.
+                if let ArtifactSource::Prebuilt { exe } = &self.artifact_source {
+                    artifacts.exe.clone_from(exe);
+                }
+                drop(staging);
 
                 ctx.profile_phase("Writing frameworks");
                 self.write_frameworks(&artifacts)
@@ -1219,6 +1470,27 @@ impl BuildRequest {
         })
     }
 
+    /// Stand in for `cargo_build` with an executable compiled outside dx.
+    async fn prebuilt_build(&self, ctx: &BuildContext, staged: PathBuf) -> Result<BuildArtifacts> {
+        let time_start = SystemTime::now();
+        ctx.status_start_bundle();
+        let assets = self.collect_assets_and_metadata(&staged, ctx).await?;
+
+        Ok(BuildArtifacts {
+            time_end: SystemTime::now(),
+            exe: staged,
+            workspace_rustc: WorkspaceRustcArgs::new(vec![]),
+            time_start,
+            assets,
+            mode: ctx.mode.clone(),
+            depinfo: RustcDepInfo::default(),
+            root_dir: self.root_dir(),
+            patch_cache: None,
+            build_id: ctx.build_id,
+            android_hosts: ActiveAndroidHosts::default(),
+        })
+    }
+
     /// with our hotpatching setup since it uses linker interception.
     ///
     /// This is sadly a hack. I think there might be other ways of busting the fingerprint (rustc wrapper?)
@@ -1429,7 +1701,7 @@ impl BuildRequest {
         exe: &Path,
         ctx: &BuildContext,
     ) -> Result<AppManifest> {
-        use super::assets::extract_symbols_from_file;
+        use super::assets::extract_symbols_with_sidecars;
 
         let skip_assets = self.skip_assets;
         let needs_android_artifacts = self.bundle == BundleFormat::Android;
@@ -1441,7 +1713,8 @@ impl BuildRequest {
 
         ctx.status_extracting_assets();
 
-        let mut manifest = extract_symbols_from_file(exe).await?;
+        let original = self.artifact_source.prebuilt_exe().unwrap_or(exe);
+        let mut manifest = extract_symbols_with_sidecars(exe, original).await?;
 
         if matches!(self.bundle, BundleFormat::Web)
             && matches!(ctx.mode, BuildMode::Base | BuildMode::Fat)
@@ -2244,7 +2517,10 @@ impl BuildRequest {
         ctx.profile_phase("Verify Tooling");
         ctx.status_installing_tooling();
 
-        self.verify_toolchain_installed().await?;
+        // A prebuilt executable needs no target standard library
+        if self.artifact_source == ArtifactSource::Cargo {
+            self.verify_toolchain_installed().await?;
+        }
 
         match self.bundle {
             BundleFormat::Web => self.verify_web_tooling().await?,
@@ -2687,7 +2963,7 @@ impl BuildRequest {
 
     /// The linker arguments captured from the tip crate's final link invocation.
     /// Used to replay the link step during thin (hotpatch) builds.
-    fn link_args_file(&self) -> PathBuf {
+    pub(super) fn link_args_file(&self) -> PathBuf {
         self.session_cache_dir().join("link_args.json")
     }
 
@@ -3260,6 +3536,104 @@ fn remove_cargo_fingerprints(profile_dir: &Path, packages: &HashSet<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prebuilt_copies_are_isolated_and_can_be_reused_as_inputs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("app");
+        std::fs::write(&app, b"client").unwrap();
+        let (_client_dir, client) = stage_prebuilt(tmp.path(), &app).unwrap();
+        std::fs::write(&app, b"server").unwrap();
+        let (_server_dir, server) = stage_prebuilt(tmp.path(), &app).unwrap();
+        let (copy_dir, copy) = stage_prebuilt(tmp.path(), &client).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"client");
+        std::fs::write(&copy, b"patched").unwrap();
+        drop(copy_dir);
+        assert!(!copy.exists());
+        assert_eq!(std::fs::read(client).unwrap(), b"client");
+        assert_eq!(std::fs::read(server).unwrap(), b"server");
+        assert_eq!(std::fs::read(app).unwrap(), b"server");
+    }
+
+    #[test]
+    fn prebuilt_inputs_cannot_be_cleared_or_overwritten_by_either_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("input");
+        std::fs::write(&exe, b"server").unwrap();
+        let output = tmp.path().join("output");
+        std::fs::hard_link(&exe, &output).unwrap();
+        let source = ArtifactSource::Prebuilt { exe };
+        assert!(source.check_output(tmp.path()).is_err());
+        assert!(source.check_output(&output).is_err());
+        assert!(source.check_output(&tmp.path().join("other")).is_ok());
+    }
+
+    #[test]
+    fn mixed_targets_can_share_a_profile_but_not_a_cargo_executable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("server");
+        std::fs::write(&exe, b"server").unwrap();
+        let source = ArtifactSource::Prebuilt { exe: exe.clone() };
+        assert!(
+            source
+                .check_cargo_output(tmp.path(), "client", TargetKind::Bin)
+                .is_ok()
+        );
+        assert!(
+            source
+                .check_cargo_output(tmp.path(), "server", TargetKind::Bin)
+                .is_err()
+        );
+        std::fs::hard_link(exe, tmp.path().join("client")).unwrap();
+        assert!(
+            source
+                .check_cargo_output(tmp.path(), "client", TargetKind::Bin)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn generated_metadata_cannot_alias_a_prebuilt_input() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("app");
+        let output = tmp.path().join("web");
+        std::fs::create_dir_all(output.join("public")).unwrap();
+        std::fs::write(&exe, b"original").unwrap();
+        std::fs::hard_link(&exe, output.join("public/index.html")).unwrap();
+        let source = ArtifactSource::Prebuilt { exe };
+        assert!(source.check_output_tree(&output).is_err());
+    }
+
+    #[test]
+    fn directory_bundle_copy_rejects_nested_links_to_the_input() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("app");
+        let src = tmp.path().join("web");
+        let dst = tmp.path().join("dist/web");
+        std::fs::write(&exe, b"original").unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(src.join("server"), b"packaged").unwrap();
+        std::fs::hard_link(&exe, dst.join("server")).unwrap();
+        let source = ArtifactSource::Prebuilt { exe };
+        assert!(source.check_bundle_copy(&src, &dst).is_err());
+    }
+
+    #[test]
+    fn android_needs_cargo_even_with_an_explicit_bundle_format() {
+        for (platform, bundle) in [
+            (Platform::Android, None),
+            (Platform::Unknown, Some(BundleFormat::Android)),
+        ] {
+            let args = TargetArgs {
+                platform,
+                bundle,
+                prebuilt_exe: Some(std::env::current_exe().unwrap()),
+                ..Default::default()
+            };
+            assert!(ArtifactSource::from_args(&args).is_err());
+        }
+    }
 
     #[test]
     fn removes_fingerprints_in_both_cargo_layouts() {

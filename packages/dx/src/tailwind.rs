@@ -111,6 +111,8 @@ impl TailwindCli {
         Self::new(Self::V3_TAG.to_string())
     }
 
+    pub(crate) const DEFAULT_OUTPUT: &'static str = "assets/tailwind.css";
+
     pub(crate) fn run(
         &self,
         manifest_dir: &Path,
@@ -121,8 +123,7 @@ impl TailwindCli {
         let binary_path = self.get_binary_path()?;
 
         let input_path = input_path.unwrap_or_else(|| manifest_dir.join("tailwind.css"));
-        let output_path =
-            output_path.unwrap_or_else(|| manifest_dir.join("assets").join("tailwind.css"));
+        let output_path = output_path.unwrap_or_else(|| manifest_dir.join(Self::DEFAULT_OUTPUT));
 
         if !output_path.exists() {
             std::fs::create_dir_all(output_path.parent().unwrap())

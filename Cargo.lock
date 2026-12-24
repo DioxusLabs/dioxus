@@ -3206,6 +3206,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rustls",
+ "same-file",
  "schemars",
  "self-replace",
  "self_update",

@@ -12,8 +12,17 @@ use std::{path::PathBuf, time::Duration};
 use target_lexicon::Triple;
 use tokio::process::Command;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MetadataMode {
+    Cargo,
+    Prebuilt,
+    Mixed,
+}
+
 pub struct Workspace {
     pub(crate) krates: Krates,
+    mode: MetadataMode,
+    locked: Option<LockedVersions>,
     /// Cargo's target dir, as reported by `cargo metadata`.
     pub(crate) target_dir: PathBuf,
     /// Where cargo keeps intermediate artifacts (fingerprints, deps). This is the target dir
@@ -49,7 +58,7 @@ fn has_dioxus_version_mismatch(dx: &Version, dioxus_versions: &[Version]) -> boo
 }
 
 /// Process-wide cache of the loaded workspace. `Workspace::current()` populates this on first
-/// call; `Workspace::reload()` clears and repopulates it after `cargo metadata` could have gone
+/// call; `Workspace::invalidate()` clears it after `cargo metadata` could have gone
 /// stale (e.g. user-edited `Cargo.toml` triggers a full rebuild).
 static WORKSPACE_CACHE: tokio::sync::Mutex<Option<Arc<Workspace>>> =
     tokio::sync::Mutex::const_new(None);
@@ -57,14 +66,33 @@ static WORKSPACE_CACHE: tokio::sync::Mutex<Option<Arc<Workspace>>> =
 impl Workspace {
     /// Load the workspace from the current directory. This is cached and will only be loaded once.
     pub async fn current() -> Result<Arc<Workspace>> {
+        Self::load(MetadataMode::Cargo).await
+    }
+
+    /// Load the workspace members without resolving their dependencies.
+    ///
+    /// Prebuilt packages can use Cargo.lock without downloading dependency sources.
+    pub async fn current_without_deps() -> Result<Arc<Workspace>> {
+        Self::load(MetadataMode::Prebuilt).await
+    }
+
+    /// Cargo still needs the dependency graph, but it may omit optional dependencies
+    /// that the external builder enabled (for example wasm-bindgen behind `web`).
+    pub async fn current_mixed() -> Result<Arc<Workspace>> {
+        Self::load(MetadataMode::Mixed).await
+    }
+
+    async fn load(mode: MetadataMode) -> Result<Arc<Workspace>> {
         // Lock the workspace to prevent multiple threads from loading it at the same time
         // If loading the workspace failed the first time, it won't be set and therefore permeate an error.
         let mut lock = WORKSPACE_CACHE.lock().await;
-        if let Some(ws) = lock.as_ref() {
+        if let Some(ws) = lock.as_ref()
+            && ws.mode == mode
+        {
             return Ok(ws.clone());
         }
 
-        let krates_future = tokio::task::spawn_blocking(|| {
+        let krates_future = tokio::task::spawn_blocking(move || {
             let manifest_options = crate::logging::VERBOSITY.get().unwrap();
             let lock_options = LockOptions {
                 frozen: manifest_options.frozen,
@@ -75,7 +103,17 @@ impl Workspace {
             let mut cmd = Cmd::new();
             cmd.lock_opts(lock_options);
 
-            let metadata = krates::cm::MetadataCommand::from(cmd).exec()?;
+            let mut cmd = krates::cm::MetadataCommand::from(cmd);
+            if mode == MetadataMode::Prebuilt {
+                cmd.no_deps();
+            }
+            let mut metadata = cmd.exec()?;
+            let locked = match mode {
+                MetadataMode::Cargo => None,
+                MetadataMode::Prebuilt | MetadataMode::Mixed => {
+                    Some(LockedVersions::from_metadata(&mut metadata)?)
+                }
+            };
             let target_dir = metadata.target_directory.as_std_path().to_path_buf();
             let build_dir = cargo_build_dir(&metadata);
 
@@ -89,7 +127,7 @@ impl Workspace {
                 }
             }
 
-            Ok((res, target_dir, build_dir)) as Result<(Krates, PathBuf, PathBuf), krates::Error>
+            Ok::<_, anyhow::Error>((res, target_dir, build_dir, locked))
         });
 
         let spin_future = async move {
@@ -108,14 +146,8 @@ impl Workspace {
             }
         };
 
-        let (krates, target_dir, build_dir) = tokio::select! {
-            f = krates_future => {
-                let res = f?;
-                if let Err(krates::Error::Metadata(e)) = res {
-                    bail!("{e}");
-                }
-                res?
-            },
+        let (krates, target_dir, build_dir, locked) = tokio::select! {
+            f = krates_future => f??,
             _ = spin_future => bail!("cargo metadata took too long to respond, try again with --offline"),
         };
 
@@ -140,6 +172,8 @@ impl Workspace {
 
         let workspace = Arc::new(Self {
             krates,
+            mode,
+            locked,
             target_dir,
             build_dir,
             settings,
@@ -177,19 +211,17 @@ impl Workspace {
         Ok(workspace)
     }
 
-    /// Force a re-read of `cargo metadata` and refresh every cached field on `Workspace`.
-    ///
-    /// Use this after edits to a `Cargo.toml` that change the dependency graph, profiles,
-    /// features, or workspace membership — anything `current()`'s cached view would now
-    /// disagree with on disk. Existing `Arc<Workspace>` holders keep their old snapshot;
-    /// subsequent `current()` calls (and the returned value here) see the refreshed one.
-    ///
-    /// Errors propagate normally — a broken `Cargo.toml` mid-edit will fail here, and the
-    /// caller is expected to leave the existing `Arc<Workspace>` in place until the user
-    /// fixes the file.
-    pub async fn reload() -> Result<Arc<Workspace>> {
+    /// Re-read metadata in the requested mode on the next load. Existing holders keep
+    /// their snapshot if a manifest edit turns out to be invalid.
+    pub async fn invalidate() {
         WORKSPACE_CACHE.lock().await.take();
-        Self::current().await
+    }
+
+    /// `--no-deps` omits all edges. Mixed builds have a graph but it can still
+    /// omit optional dependencies enabled only by the external compiler.
+    pub(crate) fn unresolved_local_dependencies(&self, root: NodeId) -> Option<Vec<PathBuf>> {
+        (self.mode != MetadataMode::Cargo)
+            .then(|| local_dependency_paths(&self.krates, &self.krates[root]))
     }
 
     pub fn android_tools(&self) -> Result<Arc<AndroidTools>> {
@@ -237,6 +269,18 @@ impl Workspace {
         tracing::trace!("dx version: {}", dx_semver);
         tracing::trace!("dioxus versions: {:?}", dioxus_versions);
 
+        if self.locked.is_some()
+            && dioxus_versions.is_empty()
+            && self
+                .krates
+                .krates()
+                .any(|krate| krate.dependencies.iter().any(|dep| dep.name == "dioxus"))
+        {
+            tracing::warn!(
+                "No Dioxus version found in Cargo.lock; cannot check --prebuilt-exe compatibility with dx"
+            );
+        }
+
         if has_dioxus_version_mismatch(&dx_semver, &dioxus_versions) {
             tracing::error!(
                 r#"🚫dx and dioxus versions are incompatible!
@@ -254,6 +298,9 @@ impl Workspace {
     /// Get all the versions of dioxus in the workspace
     pub fn dioxus_versions(&self) -> Vec<Version> {
         let mut versions = HashSet::new();
+        if let Some(locked) = &self.locked {
+            versions.extend(locked.dioxus.iter().cloned());
+        }
         for krate in self.krates.krates() {
             if krate.name == "dioxus" {
                 versions.insert(krate.version.clone());
@@ -299,11 +346,15 @@ impl Workspace {
     }
 
     /// Return the version of the wasm-bindgen crate if it exists
-    pub fn wasm_bindgen_version(&self) -> Option<String> {
-        self.krates
+    pub fn wasm_bindgen_version(&self) -> Result<Option<String>> {
+        if let Some(locked) = &self.locked {
+            return locked.wasm_bindgen_version().map(Some);
+        }
+        Ok(self
+            .krates
             .krates_by_name("wasm-bindgen")
             .next()
-            .map(|krate| krate.krate.version.to_string())
+            .map(|krate| krate.krate.version.to_string()))
     }
 
     // wasm-ld: ./rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/wasm-ld
@@ -699,11 +750,300 @@ impl std::fmt::Debug for Workspace {
     }
 }
 
+fn local_dependency_paths(krates: &Krates, root: &krates::Package) -> Vec<PathBuf> {
+    fn paths(pkg: &krates::Package) -> impl Iterator<Item = PathBuf> + '_ {
+        pkg.dependencies
+            .iter()
+            .filter_map(|dep| Some(dep.path.as_ref()?.as_std_path().to_owned()))
+    }
+
+    let members: std::collections::HashMap<_, _> = krates
+        .krates()
+        .filter_map(|pkg| Some((pkg.manifest_path.parent()?.as_std_path(), pkg)))
+        .collect();
+    let mut queue: Vec<_> = paths(root).collect();
+    let mut visited = HashSet::new();
+    while let Some(dir) = queue.pop() {
+        if Some(dir.as_path()) == root.manifest_path.as_std_path().parent()
+            || !visited.insert(dir.clone())
+        {
+            continue;
+        }
+        if let Some(member) = members.get(dir.as_path()) {
+            queue.extend(paths(member));
+        } else if let Ok(pkg) = cargo_toml::Manifest::from_path(dir.join("Cargo.toml")) {
+            // Non-members are absent from --no-deps. Follow only local manifests;
+            // external builds need not have registry or git dependencies installed.
+            let deps = [
+                &pkg.dependencies,
+                &pkg.build_dependencies,
+                &pkg.dev_dependencies,
+            ];
+            let targets = pkg
+                .target
+                .values()
+                .flat_map(|t| [&t.dependencies, &t.build_dependencies, &t.dev_dependencies]);
+            queue.extend(
+                deps.into_iter()
+                    .chain(targets)
+                    .flat_map(|set| set.values())
+                    .filter_map(|dep| {
+                        dunce::canonicalize(dir.join(dep.detail()?.path.as_ref()?)).ok()
+                    }),
+            );
+        }
+    }
+    visited.into_iter().collect()
+}
+
+#[derive(Debug, Default)]
+struct LockedVersions {
+    dioxus: Vec<Version>,
+    wasm_bindgen: Vec<Version>,
+}
+
+impl LockedVersions {
+    fn from_metadata(metadata: &mut krates::cm::Metadata) -> Result<Self> {
+        // --no-deps omits the resolve graph. krates needs a node per workspace member,
+        // but locked dependencies must not participate in workspace package selection.
+        metadata.resolve.get_or_insert_with(|| krates::cm::Resolve {
+            root: None,
+            nodes: metadata
+                .workspace_members
+                .iter()
+                .map(|id| krates::cm::Node {
+                    id: id.clone(),
+                    deps: vec![],
+                    dependencies: vec![],
+                    features: vec![],
+                })
+                .collect(),
+        });
+
+        #[derive(serde::Deserialize)]
+        struct Lockfile {
+            package: Vec<Package>,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct Package {
+            name: String,
+            version: Version,
+        }
+
+        let path = metadata.workspace_root.join("Cargo.lock");
+        let mut versions = Self::default();
+        match std::fs::read_to_string(&path) {
+            Ok(contents) => {
+                let lock: Lockfile =
+                    toml::from_str(&contents).context("Failed to parse Cargo.lock")?;
+                for package in lock.package {
+                    match package.name.as_str() {
+                        "dioxus" => versions.dioxus.push(package.version),
+                        "wasm-bindgen" => versions.wasm_bindgen.push(package.version),
+                        _ => {}
+                    }
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err).with_context(|| format!("Failed to read {path}")),
+        }
+        versions.wasm_bindgen.sort();
+        versions.wasm_bindgen.dedup();
+        Ok(versions)
+    }
+
+    fn wasm_bindgen_version(&self) -> Result<String> {
+        match self.wasm_bindgen.as_slice() {
+            [version] => Ok(version.to_string()),
+            [] => bail!("--prebuilt-exe for web requires a Cargo.lock with wasm-bindgen"),
+            versions => bail!(
+                "Cargo.lock has several versions of wasm-bindgen ({}), so dx cannot pick a wasm-bindgen CLI",
+                versions
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{cargo_build_dir, has_dioxus_version_mismatch};
-    use krates::semver::Version;
-    use std::path::PathBuf;
+    use super::*;
+
+    const LOCK_HEADER: &str = r#"
+version = 4
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = ["wasm-bindgen", "dioxus"]
+
+[[package]]
+name = "dioxus"
+version = "0.6.3"
+"#;
+
+    fn locked_wasm_bindgen(version: &str) -> String {
+        format!(
+            r#"
+[[package]]
+name = "wasm-bindgen"
+version = "{version}"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#
+        )
+    }
+
+    fn krates_without_deps(lockfile: &str) -> Result<(Krates, LockedVersions)> {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("Cargo.toml"),
+            r#"
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+wasm-bindgen = "0.2"
+dioxus = "0.6"
+"#,
+        )
+        .unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/main.rs"), "fn main() {}").unwrap();
+        std::fs::write(dir.path().join("Cargo.lock"), lockfile).unwrap();
+
+        let mut cmd = Cmd::new();
+        cmd.manifest_path(dir.path().join("Cargo.toml"));
+        cmd.lock_opts(LockOptions {
+            frozen: false,
+            locked: false,
+            offline: true,
+        });
+        let mut metadata = krates::cm::MetadataCommand::from(cmd).no_deps().exec()?;
+        let locked = LockedVersions::from_metadata(&mut metadata)?;
+        let mut builder = krates::Builder::new();
+        builder.workspace(true);
+        Ok((builder.build_with_metadata(metadata, |_| {})?, locked))
+    }
+
+    #[test]
+    fn workspace_without_deps_reads_wasm_bindgen_from_the_lockfile() {
+        let lockfile = format!("{LOCK_HEADER}{}", locked_wasm_bindgen("0.2.100"));
+        let (krates, locked) = krates_without_deps(&lockfile).unwrap();
+
+        assert!(krates.workspace_members().any(
+            |member| matches!(member, krates::Node::Krate { krate, .. } if krate.name == "app")
+        ));
+
+        assert_eq!(krates.workspace_members().count(), 1);
+        assert_eq!(locked.wasm_bindgen_version().unwrap(), "0.2.100");
+        assert!(has_dioxus_version_mismatch(
+            &Version::new(0, 7, 2),
+            &locked.dioxus
+        ));
+    }
+
+    #[test]
+    fn workspace_without_deps_rejects_two_locked_wasm_bindgen_versions() {
+        let lockfile = format!(
+            "{LOCK_HEADER}{}{}",
+            locked_wasm_bindgen("0.2.100"),
+            locked_wasm_bindgen("0.2.101")
+        );
+        let (_, locked) = krates_without_deps(&lockfile).unwrap();
+        assert!(locked.wasm_bindgen_version().is_err());
+    }
+
+    #[test]
+    fn mixed_build_keeps_cargo_graph_and_optional_locked_web_dependencies() {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, manifest) in [
+            (
+                "app",
+                "[dependencies]\ncore-lib = {path='../core'}\nwasm-bindgen = {path='../wasm-bindgen',optional=true}\n[features]\nweb = ['dep:wasm-bindgen']",
+            ),
+            ("core", ""),
+            ("wasm-bindgen", ""),
+        ] {
+            let root = dir.path().join(path);
+            let name = if path == "core" { "core-lib" } else { path };
+            std::fs::create_dir_all(root.join("src")).unwrap();
+            std::fs::write(root.join("src/lib.rs"), "").unwrap();
+            std::fs::write(
+                root.join("Cargo.toml"),
+                format!(
+                    "[package]\nname='{name}'\nversion='0.2.100'\nedition='2021'\n{manifest}\n"
+                ),
+            )
+            .unwrap();
+        }
+        let mut metadata = krates::cm::MetadataCommand::new()
+            .current_dir(dir.path().join("app"))
+            .other_options(vec!["--offline".to_owned()])
+            .exec()
+            .unwrap();
+        let locked = LockedVersions::from_metadata(&mut metadata).unwrap();
+        let mut builder = krates::Builder::new();
+        builder.workspace(true);
+        let graph: Krates = builder.build_with_metadata(metadata, |_| {}).unwrap();
+        assert!(graph.krates_by_name("core-lib").next().is_some());
+        assert!(graph.krates_by_name("wasm-bindgen").next().is_none());
+        let app = graph.krates_by_name("app").next().unwrap().krate;
+        let paths = local_dependency_paths(&graph, app);
+        assert!(paths.contains(&dunce::canonicalize(dir.path().join("wasm-bindgen")).unwrap()));
+        assert_eq!(locked.wasm_bindgen_version().unwrap(), "0.2.100");
+    }
+
+    #[test]
+    fn offline_watcher_follows_transitive_workspace_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = ['app', 'ui']\nexclude = ['common', 'leaf']\nresolver = '2'\n",
+        )
+        .unwrap();
+        for (name, dep) in [
+            ("app", "ui"),
+            ("ui", "common"),
+            ("common", "leaf"),
+            ("leaf", ""),
+        ] {
+            let member = root.join(name);
+            std::fs::create_dir_all(member.join("src")).unwrap();
+            std::fs::write(member.join("src/lib.rs"), "").unwrap();
+            let mut manifest =
+                format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2021'\n");
+            if !dep.is_empty() {
+                manifest.push_str(&format!(
+                    "[dependencies]\n{dep} = {{ path = '../{dep}' }}\n"
+                ));
+            }
+            std::fs::write(member.join("Cargo.toml"), manifest).unwrap();
+        }
+        let mut cmd = Cmd::new();
+        cmd.manifest_path(root.join("Cargo.toml"));
+        let mut metadata = krates::cm::MetadataCommand::from(cmd)
+            .no_deps()
+            .exec()
+            .unwrap();
+        LockedVersions::from_metadata(&mut metadata).unwrap();
+        let mut builder = krates::Builder::new();
+        builder.workspace(true);
+        let krates: Krates = builder.build_with_metadata(metadata, |_| {}).unwrap();
+        let app = krates.krates_by_name("app").next().unwrap().krate;
+        let mut paths = local_dependency_paths(&krates, app);
+        paths.sort();
+        assert_eq!(
+            paths,
+            [root.join("common"), root.join("leaf"), root.join("ui")]
+        );
+    }
 
     fn metadata(build_directory: Option<&str>) -> krates::cm::Metadata {
         let build_directory = match build_directory {

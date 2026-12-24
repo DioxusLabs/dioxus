@@ -50,6 +50,8 @@ pub(crate) struct AppServer {
     pub(crate) watcher: Box<dyn notify::Watcher>,
     pub(crate) _watcher_tx: UnboundedSender<notify::Event>,
     pub(crate) watcher_rx: UnboundedReceiver<notify::Event>,
+    prebuilt_poll: tokio::time::Interval,
+    prebuilt_inputs: Vec<PrebuiltInput>,
 
     // Tracked state related to open builds and hot reloading
     pub(crate) applied_client_hot_reload_message: HotReloadMsg,
@@ -94,6 +96,55 @@ pub(crate) struct AppServer {
     pub(crate) target_args: CommandWithPlatformOverrides<crate::BuildArgs>,
 }
 
+// Poll just the supplied paths. A build system can replace a symlinked ancestor
+// (e.g. Nix's result/bin/app), leaving directory watches on the old tree.
+struct PrebuiltInput {
+    path: PathBuf,
+    stamp: Option<InputStamp>,
+}
+
+#[derive(PartialEq, Eq)]
+struct InputStamp {
+    identity: same_file::Handle,
+    modified: std::time::SystemTime,
+    len: u64,
+}
+
+impl InputStamp {
+    fn read(path: &Path) -> Option<Self> {
+        // Reproducible builds can replace an artifact without changing its size or mtime.
+        // Keep the file identity live, without requiring shared read access from Windows linkers.
+        let mut options = std::fs::File::options();
+        options.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::access_mode(&mut options, 0);
+        let file = options.open(path).ok()?;
+        let meta = file.metadata().ok()?;
+        Some(Self {
+            identity: same_file::Handle::from_file(file).ok()?,
+            modified: meta.modified().ok()?,
+            len: meta.len(),
+        })
+    }
+}
+
+impl PrebuiltInput {
+    fn new(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            stamp: InputStamp::read(path),
+        }
+    }
+
+    fn changed(&self) -> Option<PathBuf> {
+        let stamp = InputStamp::read(&self.path)?;
+        if stamp.len == 0 || self.stamp.as_ref() == Some(&stamp) {
+            return None;
+        }
+        Some(self.path.clone())
+    }
+}
+
 pub(crate) struct CachedFile {
     contents: String,
     most_recent: Option<String>,
@@ -110,8 +161,6 @@ pub(crate) enum HotReloadMode {
 impl AppServer {
     /// Create the AppRunner and then initialize the filemap with the crate directory.
     pub(crate) async fn new(args: ServeArgs) -> Result<Self> {
-        let workspace = Workspace::current().await?;
-
         // Resolve the simpler args
         let interactive = args.is_interactive_tty();
         let force_sequential = args.platform_args.shared.targets.force_sequential_build();
@@ -128,6 +177,22 @@ impl AppServer {
         let server_args = split_args(server_args);
         let client_args = args.platform_args.with_client_or_shared(|c| &c.args);
         let client_args = split_args(client_args);
+
+        let ssg = args.platform_args.shared.targets.ssg;
+        let target_args = CommandWithPlatformOverrides {
+            shared: args.platform_args.shared.targets,
+            server: args.platform_args.server.map(|s| s.targets),
+            client: args.platform_args.client.map(|c| c.targets),
+        };
+        if args.hot_patch.unwrap_or(true) && target_args.has_prebuilt() {
+            anyhow::bail!(
+                "Hot-patching needs dx to compile the app. Use `dx serve --hot-patch false` with --prebuilt-exe"
+            );
+        }
+        // Keep the original arguments for manifest-triggered rebuilds.
+        let stored_target_args = target_args.clone();
+        let BuildTargets { client, server } = target_args.into_targets().await?;
+        let workspace = client.workspace.clone();
 
         // These come from the args but also might come from the workspace settings
         // We opt to use the manually specified args over the workspace settings
@@ -157,18 +222,6 @@ impl AppServer {
         // Spin up the file watcher
         let (watcher_tx, watcher_rx) = futures_channel::mpsc::unbounded();
         let watcher = create_notify_watcher(watcher_tx.clone(), wsl_file_poll_interval as u64);
-
-        let ssg = args.platform_args.shared.targets.ssg;
-        let target_args = CommandWithPlatformOverrides {
-            shared: args.platform_args.shared.targets,
-            server: args.platform_args.server.map(|s| s.targets),
-            client: args.platform_args.client.map(|c| c.targets),
-        };
-        // Hold on to the original target args so we can re-derive `BuildRequest`s when a
-        // Cargo.toml / Dioxus.toml edit invalidates feature resolution, profile flags, or any
-        // other field cooked into a `BuildRequest` at startup. See `recreate_build_requests`.
-        let stored_target_args = target_args.clone();
-        let BuildTargets { client, server } = target_args.into_targets().await?;
 
         // All servers will end up behind us (the devserver) but on a different port
         // This is so we can serve a loading screen as well as devtools without anything particularly fancy
@@ -204,7 +257,16 @@ impl AppServer {
         crate::update::log_if_cli_could_update();
 
         // Create the runner
+        let prebuilt_inputs = std::iter::once(&client)
+            .chain(server.as_ref())
+            .filter_map(|builder| builder.build.artifact_source.prebuilt_exe())
+            .map(PrebuiltInput::new)
+            .collect();
+        let mut prebuilt_poll = tokio::time::interval(Duration::from_millis(500));
+        prebuilt_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut runner = Self {
+            prebuilt_inputs,
+            prebuilt_poll,
             file_map: Default::default(),
             applied_client_hot_reload_message: Default::default(),
             watch_fs,
@@ -304,6 +366,13 @@ impl AppServer {
     }
 
     pub(crate) async fn wait(&mut self) -> ServeUpdate {
+        let poll_inputs = self.watch_fs
+            && self.hotreload_mode != HotReloadMode::Disabled
+            && !self.prebuilt_inputs.is_empty()
+            && matches!(
+                self.client.stage,
+                BuildStage::Failed | BuildStage::Aborted | BuildStage::Success
+            );
         let client = &mut self.client;
         let server = self.server.as_mut();
 
@@ -312,6 +381,11 @@ impl AppServer {
         let watcher_wait = self.watcher_rx.next();
 
         tokio::select! {
+            _ = self.prebuilt_poll.tick(), if poll_inputs => {
+                let files = self.prebuilt_inputs.iter().filter_map(PrebuiltInput::changed).collect();
+                ServeUpdate::FilesChanged { files }
+            }
+
             // Wait for the client to finish
             client_update = client_wait => {
                 ServeUpdate::BuilderUpdate {
@@ -385,6 +459,11 @@ impl AppServer {
     /// This will also handle any assets that are linked in the files, and copy them to the bundle
     /// and send them to the client.
     pub(crate) async fn handle_file_change(&mut self, files: &[PathBuf], server: &mut WebServer) {
+        // Queued events can be delivered after the user paused reloads. Leave
+        // the old input stamp intact so polling picks up replacements on resume.
+        if self.hotreload_mode == HotReloadMode::Disabled && !self.prebuilt_inputs.is_empty() {
+            return;
+        }
         // We can attempt to hotpatch if the build is in a bad state, since this patch might be a recovery.
         if !matches!(
             self.client.stage,
@@ -406,12 +485,25 @@ impl AppServer {
 
         // Prepare the hotreload message we need to send
         let mut assets = Vec::new();
-        let mut needs_rust_rebuild = false;
+        // The filesystem watcher and the poller can report the same replacement.
+        // Both compare against the inputs accepted for the last build.
+        let prebuilt_changed = self
+            .prebuilt_inputs
+            .iter()
+            .any(|input| input.changed().is_some());
+        let preserve_client_rsx = self.prebuilt_client_unchanged();
+        let all_prebuilt = std::iter::once(&self.client)
+            .chain(self.server.as_ref())
+            .all(|b| b.build.artifact_source.prebuilt_exe().is_some());
+        let mut needs_rust_rebuild = prebuilt_changed;
+        let mut public_changed = false;
 
         // Cargo.toml / Dioxus.toml edits change the dependency graph or build inputs in ways
         // hotpatch can't reason about — force a from-scratch rebuild instead of `patch_rebuild`
         // when this is true.
-        let mut needs_deep_rebuild = false;
+        // An external build can update Cargo.lock (including wasm-bindgen) without
+        // touching either manifest. Refresh metadata before packaging its output.
+        let mut needs_deep_rebuild = prebuilt_changed;
 
         // We attempt to hotreload rsx blocks without a full rebuild
         for path in files {
@@ -459,6 +551,7 @@ impl AppServer {
 
             // If it's in the public dir, we sync it and trigger a full rebuild
             if self.client.build.path_is_in_public_dir(path) {
+                public_changed = true;
                 needs_rust_rebuild = true;
                 continue;
             }
@@ -496,6 +589,9 @@ impl AppServer {
                 // This assumes the two files are structured similarly. If they're not, we can't diff them
                 let Some(changed_rsx) = dioxus_rsx_hotreload::diff_rsx(&new_file, &old_file) else {
                     needs_rust_rebuild = true;
+                    if preserve_client_rsx {
+                        continue;
+                    }
                     break;
                 };
 
@@ -570,7 +666,7 @@ impl AppServer {
                             break;
                         }
                     }
-                    if needs_rust_rebuild {
+                    if needs_rust_rebuild && !preserve_client_rsx {
                         break;
                     }
                 }
@@ -585,6 +681,27 @@ impl AppServer {
         // todo - we need to distinguish between hotpatchable rebuilds and true full rebuilds.
         //        A full rebuild is required when the user modifies static initializers which we haven't wired up yet.
         if needs_rust_rebuild {
+            if preserve_client_rsx && (!templates.is_empty() || !assets.is_empty()) {
+                let msg = HotReloadMsg {
+                    templates,
+                    assets,
+                    ..Default::default()
+                };
+                self.add_hot_reload_message(&msg);
+                if self.client.can_receive_hotreloads() {
+                    server.send_hotreload(msg).await;
+                }
+            }
+            if all_prebuilt
+                && !public_changed
+                && !needs_deep_rebuild
+                && files
+                    .iter()
+                    .any(|path| path.extension().is_some_and(|ext| ext == "rs"))
+            {
+                tracing::info!(dx_src = ?TraceSrc::Dev, "Waiting for the external build to update --prebuilt-exe");
+                return;
+            }
             // Cargo.toml / Dioxus.toml edits invalidate the cached `BuildRequest`. Refresh
             // `cargo metadata` and re-derive the build requests before kicking off the
             // rebuild, otherwise cargo would re-read Cargo.toml but dx-side state (features,
@@ -593,7 +710,8 @@ impl AppServer {
             // and skip the rebuild — same "user is mid-edit, will fix" behavior we use for
             // parse failures in `analyze_*_change`.
             if needs_deep_rebuild {
-                if let Err(err) = self.recreate_build_requests().await {
+                if let Err(err) = self.recreate_build_requests(preserve_client_rsx).await {
+                    self.prebuilt_poll.reset_after(Duration::from_secs(5));
                     tracing::warn!(
                         dx_src = ?TraceSrc::Dev,
                         "Skipping rebuild: failed to refresh cargo metadata: {err}"
@@ -646,8 +764,12 @@ impl AppServer {
                     if let Some(server) = self.server.as_mut() {
                         server.start_rebuild(BuildMode::Base, BuildId::SECONDARY);
                     }
-                    self.clear_hot_reload_changes();
-                    self.clear_cached_rsx();
+                    // Repackaging an unchanged client does not compile applied RSX
+                    // edits into the binary. Replay them when the client reconnects.
+                    if !preserve_client_rsx {
+                        self.clear_hot_reload_changes();
+                        self.clear_cached_rsx();
+                    }
                     server.send_reload_start().await;
                 }
 
@@ -847,7 +969,7 @@ impl AppServer {
 
     /// Perform a full rebuild of the app, equivalent to `cargo rustc` from scratch with no incremental
     /// hot-patch engine integration.
-    pub(crate) async fn full_rebuild(&mut self) {
+    pub(crate) async fn full_rebuild(&mut self, preserve_client_rsx: bool) {
         let build_mode = self.initial_build_mode();
 
         self.client
@@ -856,9 +978,22 @@ impl AppServer {
             s.start_rebuild(build_mode, BuildId::SECONDARY);
         }
 
-        self.clear_hot_reload_changes();
-        self.clear_cached_rsx();
+        if !preserve_client_rsx {
+            self.clear_hot_reload_changes();
+            self.clear_cached_rsx();
+        }
         self.clear_patches();
+    }
+
+    pub(super) fn prebuilt_client_unchanged(&self) -> bool {
+        let Some(exe) = self.client.build.artifact_source.prebuilt_exe() else {
+            return false;
+        };
+        // Retrying a failed or interrupted packaging step doesn't compile RSX.
+        self.prebuilt_inputs
+            .iter()
+            .find(|input| input.path == exe)
+            .is_some_and(|input| input.changed().is_none())
     }
 
     pub(crate) async fn hotpatch(
@@ -997,6 +1132,7 @@ impl AppServer {
         self.hotreload_mode = match self.hotreload_mode {
             HotReloadMode::Hotpatch => HotReloadMode::RsxOnly,
             HotReloadMode::RsxOnly => HotReloadMode::Disabled,
+            HotReloadMode::Disabled if self.target_args.has_prebuilt() => HotReloadMode::RsxOnly,
             HotReloadMode::Disabled => HotReloadMode::Hotpatch,
         };
         (prev, self.hotreload_mode_label())
@@ -1122,14 +1258,23 @@ impl AppServer {
     /// Dep-info file background:
     /// <https://doc.rust-lang.org/stable/nightly-rustc/cargo/core/compiler/fingerprint/index.html#dep-info-files>
     fn load_rsx_filemap(&mut self) {
-        self.fill_filemap_from_krate(self.client.build.crate_dir());
-
-        if let Some(server) = self.server.as_ref() {
-            self.fill_filemap_from_krate(server.build.crate_dir());
+        // No dep-info is available for externally built targets. Include sibling
+        // modules of examples and custom entry points outside the usual src tree.
+        let extra_roots: Vec<_> = std::iter::once(&self.client)
+            .chain(self.server.as_ref())
+            .filter_map(|builder| {
+                let build = &builder.build;
+                build.artifact_source.prebuilt_exe()?;
+                let dir = build.crate_target.src_path.as_std_path().parent()?;
+                (!dir.starts_with(build.crate_dir().join("src"))).then(|| dir.to_owned())
+            })
+            .collect();
+        for dir in extra_roots {
+            self.fill_filemap_from_dir(dir, true);
         }
 
         for krate_path in self.all_watched_crates() {
-            self.fill_filemap_from_krate(krate_path);
+            self.fill_filemap_from_dir(krate_path.join("src"), false);
         }
     }
 
@@ -1144,19 +1289,19 @@ impl AppServer {
     /// If a file couldn't be parsed, we don't fail. Instead, we save the error.
     ///
     /// todo: There are known bugs here when handling gitignores.
-    fn fill_filemap_from_krate(&mut self, crate_dir: PathBuf) {
-        let src_dir = crate_dir.join("src");
-
-        for entry in walkdir::WalkDir::new(src_dir).into_iter().flatten() {
-            if self
-                .workspace
-                .ignore
-                .matched(entry.path(), entry.file_type().is_dir())
-                .is_ignore()
-            {
-                continue;
-            }
-
+    fn fill_filemap_from_dir(&mut self, dir: PathBuf, prune_ignored_dirs: bool) {
+        let entries = walkdir::WalkDir::new(dir)
+            .into_iter()
+            .filter_entry(|entry| {
+                let is_dir = entry.file_type().is_dir();
+                (is_dir && (!prune_ignored_dirs || entry.depth() == 0))
+                    || !self
+                        .workspace
+                        .ignore
+                        .matched(entry.path(), is_dir)
+                        .is_ignore()
+            });
+        for entry in entries.flatten() {
             let path = entry.path();
             let pathbuf = path.to_path_buf();
             if path.extension().and_then(|s| s.to_str()) == Some("rs") {
@@ -1330,6 +1475,11 @@ impl AppServer {
             }
         }
 
+        if let Some(declared) = self.workspace.unresolved_local_dependencies(crate_package) {
+            paths.extend(declared);
+            paths.sort();
+            paths.dedup();
+        }
         paths
     }
 
@@ -1665,7 +1815,17 @@ impl AppServer {
     /// a full rebuild. Failures (broken `Cargo.toml` mid-edit, cargo metadata error) are logged
     /// and treated as non-fatal — the existing `BuildRequest`s stay in place and the rebuild is
     /// skipped so the user can fix the file without us crashing the serve session.
-    async fn recreate_build_requests(&mut self) -> Result<()> {
+    pub(super) async fn recreate_build_requests(
+        &mut self,
+        preserve_client_rsx: bool,
+    ) -> Result<()> {
+        // A failed refresh must not acknowledge a replacement. Snapshot before
+        // awaiting metadata so a subsequent change still triggers another build.
+        let inputs = self
+            .prebuilt_inputs
+            .iter()
+            .map(|input| PrebuiltInput::new(&input.path))
+            .collect();
         // Capture state from the existing `BuildRequest`s that must survive recreation.
         // `session_cache_dir` holds files written by `prebuild` (link_err.txt, link_args.json,
         // etc.) that subsequent build steps `dunce::canonicalize` and require to exist.
@@ -1678,8 +1838,57 @@ impl AppServer {
             .as_ref()
             .map(|s| s.build.session_cache_dir.clone());
 
-        let new_workspace = Workspace::reload().await?;
-        let mut new_targets = self.target_args.clone().into_targets().await?;
+        let mut args = self.target_args.clone();
+        if args.has_prebuilt() {
+            // A prebuilt input may change on every external compile. Reuse the existing
+            // session folders instead of allocating new ones just to discard their paths.
+            args.client
+                .as_mut()
+                .unwrap_or(&mut args.shared)
+                .build_arguments
+                .session_cache_dir = Some(preserved_client_session_cache.clone());
+            if let Some(dir) = &preserved_server_session_cache {
+                // An inferred Cargo server takes its arguments from shared, while
+                // its prebuilt client has a separate @client override.
+                args.server
+                    .as_mut()
+                    .unwrap_or(&mut args.shared)
+                    .build_arguments
+                    .session_cache_dir = Some(dir.clone());
+            }
+        }
+        Workspace::invalidate().await;
+        let mut new_targets = args.into_targets().await?;
+
+        // start_rebuild skips tool installation. A lockfile change also affects
+        // Cargo-built web clients paired with an externally rebuilt server.
+        if self.target_args.has_prebuilt() {
+            // The proxy and builders are wired at startup. Never mix a retained
+            // server's node IDs with a new (potentially --no-deps) workspace.
+            if self.server.is_some() != new_targets.server.is_some() {
+                bail!(
+                    "The set of build targets changed. Restart `dx serve` to reconfigure the server"
+                );
+            }
+            // ServeDir and the proxy hold the startup paths for the life of the session.
+            let old = std::iter::once(&self.client).chain(self.server.as_ref());
+            let new = std::iter::once(&new_targets.client).chain(new_targets.server.as_ref());
+            for (builder, request) in old.zip(new) {
+                if builder.build.bundle != request.bundle
+                    || builder.build.root_dir() != request.root_dir()
+                    || builder.build.base_path() != request.base_path()
+                {
+                    bail!(
+                        "The serve path or platform changed. Restart `dx serve` to use the new configuration"
+                    );
+                }
+            }
+            for request in std::iter::once(&new_targets.client).chain(new_targets.server.as_ref()) {
+                if request.bundle == BundleFormat::Web {
+                    request.verify_web_tooling().await?;
+                }
+            }
+        }
 
         new_targets.client.session_cache_dir = preserved_client_session_cache;
         if let (Some(req), Some(dir)) =
@@ -1695,16 +1904,22 @@ impl AppServer {
         if let (Some(server_app), Some(server_req)) = (self.server.as_mut(), new_targets.server) {
             server_app.build = server_req;
         }
-        self.workspace = new_workspace;
+        self.workspace = self.client.build.workspace.clone();
+        self.prebuilt_inputs = inputs;
 
         // Caches keyed off the old `BuildRequest` would now be wrong. The patch cache is for
         // the previous fat binary's symbol table, the file_map RSX templates assume the old
         // crate layout, and the applied hot-reload set should be re-empty so the freshly
         // opened app starts from a clean slate.
         self.clear_patches();
-        self.clear_cached_rsx();
-        self.file_map.clear();
-        self.applied_client_hot_reload_message = Default::default();
+        if !preserve_client_rsx {
+            self.clear_cached_rsx();
+            self.file_map.clear();
+            self.applied_client_hot_reload_message = Default::default();
+        }
+        if self.watch_fs && self.target_args.has_prebuilt() {
+            self.load_rsx_filemap();
+        }
 
         // Tailwind input/output paths come from `application.tailwind_*` in `Dioxus.toml` —
         // restart the watcher so it picks up any change.
@@ -2315,6 +2530,49 @@ fn analyze_dioxus_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn prebuilt_watch_detects_repointed_output_directory() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["old", "new"] {
+            let output = dir.path().join(name);
+            std::fs::create_dir(&output).unwrap();
+            std::fs::write(output.join("app"), name).unwrap();
+        }
+        let link = dir.path().join("result");
+        symlink("old", &link).unwrap();
+        let mut input = PrebuiltInput::new(&link.join("app"));
+        assert_eq!(input.changed(), None);
+        symlink("new", dir.path().join("replacement")).unwrap();
+        std::fs::rename(dir.path().join("replacement"), &link).unwrap();
+        assert_eq!(input.changed(), Some(link.join("app")));
+        assert!(
+            input.changed().is_some(),
+            "a skipped rebuild must be retried"
+        );
+        input = PrebuiltInput::new(&input.path);
+        assert_eq!(input.changed(), None);
+    }
+
+    #[test]
+    fn prebuilt_watch_detects_replacement_with_same_size_and_mtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app");
+        let next = dir.path().join("next");
+        std::fs::write(&path, b"old").unwrap();
+        let input = PrebuiltInput::new(&path);
+        std::fs::write(&next, b"new").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&next)
+            .unwrap()
+            .set_modified(path.metadata().unwrap().modified().unwrap())
+            .unwrap();
+        std::fs::rename(next, &path).unwrap();
+        assert_eq!(input.changed(), Some(path));
+    }
 
     fn parse(s: &str) -> toml::Value {
         toml::from_str(s).expect("valid toml")
