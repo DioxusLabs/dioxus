@@ -398,20 +398,26 @@ fn find_wasm_symbol_offsets<'a, R: ReadRef<'a>>(
             let tls_size = find_global_export_value(&module, "__tls_size").unwrap_or(0);
 
             // If TLS is present and segment 0 matches TLS size, remove TLS segment
-            // from our file info since it's not where data symbols point
+            // from our file info since it's not where data symbols point. Only
+            // in that layout does main data start after the TLS template in
+            // linear memory: with imported (shared) memory the TLS template is
+            // copied out per-thread by __wasm_init_tls and main data symbols
+            // are addressed from the memory base directly, so adding the TLS
+            // size would place every symbol below the computed base.
+            let mut tls_offset = 0u64;
             if tls_size > 0 && !segment_file_info.is_empty() && segment_file_info[0].1 == tls_size {
                 segment_file_info.remove(0);
+                // Align TLS size up to 4 bytes to match linker's memory layout.
+                // The linker aligns main data to a 4-byte boundary after TLS, so
+                // symbol addresses are calculated from (memory_base +
+                // aligned_tls_size). However, file segments are stored without
+                // this alignment padding.
+                tls_offset = (tls_size + 3) & !3;
             }
-
-            // Align TLS size up to 4 bytes to match linker's memory layout.
-            // The linker aligns main data to a 4-byte boundary after TLS, so symbol
-            // addresses are calculated from (memory_base + aligned_tls_size).
-            // However, file segments are stored without this alignment padding.
-            let tls_aligned = (tls_size + 3) & !3;
 
             // Use __memory_base if available (set by linker in release builds),
             // otherwise fall back to 0x100000 (debug builds default)
-            memory_base.unwrap_or(0x100000u64) + tls_aligned
+            memory_base.unwrap_or(0x100000u64) + tls_offset
         }
     };
 
