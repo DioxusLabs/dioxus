@@ -12,9 +12,9 @@ RUN rustup target add wasm32-unknown-unknown
 COPY --from=planner /app/recipe.json recipe.json
 COPY Dioxus.toml .
 RUN cargo chef cook --no-build --recipe-path recipe.json \
-    && client="$(dx print client-args --platform web --release --features production)" \
+    && client="$(DIOXUS_LOG=off dx print client-args --platform web --release --features production)" \
     && eval "$client" \
-    && server="$(dx print server-args --platform web --release --features production)" \
+    && server="$(DIOXUS_LOG=off dx print server-args --platform web --release --features production)" \
     && eval "$server"
 COPY . .
 RUN dx bundle --platform web --release --features production
