@@ -14,11 +14,7 @@ pub fn process_folder(
     std::fs::create_dir_all(output_folder)?;
 
     // Then optimize children
-    let files: Vec<_> = std::fs::read_dir(source)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .collect();
+    let files = std::fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
 
     files.par_iter().try_for_each(|file| {
         let file = file.path();

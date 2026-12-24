@@ -1,7 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![deny(missing_docs)]
 
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use proc_macro::TokenStream;
 use proc_macro2::Span;
@@ -72,6 +72,9 @@ use crate::css_module::{CssModuleAttribute, expand_css_module_struct};
 /// const _: Asset = asset!("assets/asset.txt");
 /// const _: Asset = asset!("/assets/asset.txt");
 /// ```
+///
+/// For symlink trees, set `MANGANIS_ASSET_ROOT` at compile time and run `dx` from that
+/// directory. Assets are then recorded relative to the root without following asset symlinks.
 #[proc_macro]
 pub fn asset(input: TokenStream) -> TokenStream {
     let asset = parse_macro_input!(input as asset::AssetParser);
@@ -301,24 +304,59 @@ pub fn ffi(attr: TokenStream, item: TokenStream) -> TokenStream {
     }
 }
 
+pub(crate) const ASSET_ROOT_ENV: &str = "MANGANIS_ASSET_ROOT";
+
+#[derive(Debug, PartialEq, Eq)]
+struct ResolvedAsset {
+    source: PathBuf,
+    recorded: PathBuf,
+}
+
+enum PathMode {
+    Canonical,
+    Lexical { root: PathBuf },
+}
+
+impl PathMode {
+    fn for_manifest(manifest_dir: &Path) -> Self {
+        std::env::var_os(ASSET_ROOT_ENV)
+            .filter(|root| !root.is_empty())
+            .map(PathBuf::from)
+            .filter(|root| {
+                // Cargo exports the application's environment to downloaded dependencies too.
+                !cargo_home(std::env::var_os("CARGO_HOME"), std::env::home_dir)
+                    .is_some_and(|home| external_dependency(manifest_dir, &home, root))
+            })
+            .map_or(Self::Canonical, |root| Self::Lexical { root })
+    }
+
+    fn existing_path(&self, path: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Canonical => dunce::canonicalize(path).ok(),
+            Self::Lexical { .. } => existing_lexical_path(path),
+        }
+    }
+}
+
 struct PathResolver {
     src: PathBuf,
     manifest_dir: PathBuf,
     out_dir: Option<PathBuf>,
     file_path: Option<PathBuf>,
     looks_like_rust_analyzer: bool,
+    mode: PathMode,
 }
 
 impl PathResolver {
     fn new(src: impl Into<PathBuf>, span: &Span) -> Self {
-        let manifest_dir = Self::get_manifest_dir();
+        let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+        let mode = PathMode::for_manifest(&manifest_dir);
+        let manifest_dir = mode.existing_path(&manifest_dir).unwrap();
 
         // The output directory is only available when a build script is present
         let out_dir = std::env::var("OUT_DIR")
             .ok()
-            .map(dunce::canonicalize)
-            .transpose()
-            .unwrap();
+            .map(|dir| mode.existing_path(Path::new(&dir)).unwrap());
 
         Self {
             src: src.into(),
@@ -326,14 +364,25 @@ impl PathResolver {
             out_dir,
             file_path: span.local_file(),
             looks_like_rust_analyzer: looks_like_rust_analyzer(span),
+            mode,
         }
     }
 
-    fn get_manifest_dir() -> PathBuf {
-        dunce::canonicalize(std::env::var("CARGO_MANIFEST_DIR").unwrap()).unwrap()
+    fn resolve_asset(self) -> Result<ResolvedAsset, AssetParseError> {
+        let source = self.resolve()?;
+        let recorded = match self.mode {
+            PathMode::Canonical => source.clone(),
+            PathMode::Lexical { root } => strip_root(&source, &root)
+                .filter(|relative| !relative.as_os_str().is_empty())
+                .ok_or_else(|| AssetParseError::OutsideAssetRoot {
+                    path: source.clone(),
+                    root,
+                })?,
+        };
+        Ok(ResolvedAsset { source, recorded })
     }
 
-    fn resolve(self) -> Result<PathBuf, AssetParseError> {
+    fn resolve(&self) -> Result<PathBuf, AssetParseError> {
         // If this is an absolute path, try to resolve it directly.
         // We only treat absolute paths as absolute if they are canonicalized
         // to a location within the manifest directory or the output directory.
@@ -342,8 +391,9 @@ impl PathResolver {
         // the output directory, but `/src/assets/foo.css` is treated as a relative path
         // because it does not canonicalize to a location within the manifest or output directory.
         if self.src.is_absolute() {
-            if let Some(path) = dunce::canonicalize(&self.src)
-                .ok()
+            if let Some(path) = self
+                .mode
+                .existing_path(&self.src)
                 .and_then(|path| self.canonicalize_path_within_crate(path).ok())
             {
                 return Ok(path);
@@ -403,27 +453,81 @@ impl PathResolver {
         };
 
         // 2. Ensure the path exists
-        let Ok(path) = dunce::canonicalize(&path) else {
+        let Some(path) = self.mode.existing_path(&path) else {
             return Err(AssetParseError::DoesNotExist { path });
         };
-        let in_manifest_dir = path != self.manifest_dir && path.starts_with(&self.manifest_dir);
-
-        let in_out_dir = self
-            .out_dir
-            .as_ref()
-            .is_some_and(|dir| path != *dir && path.starts_with(dir));
-
-        // 3. Ensure the path doesn't escape the crate or output directories
-        //
-        // On windows, we can only compare the prefix if both paths are canonicalized (not just absolute)
-        //
-        // See: https://github.com/rust-lang/rust/issues/42869
-        if !in_manifest_dir && !in_out_dir {
+        let inside = |dir: &PathBuf| {
+            if path.starts_with(dir) {
+                return path != *dir;
+            }
+            let PathMode::Lexical { root } = &self.mode else {
+                return false;
+            };
+            strip_root(&path, root)
+                .zip(strip_root(dir, root).or_else(|| {
+                    (dunce::canonicalize(dir).ok()? == dunce::canonicalize(root).ok()?)
+                        .then(PathBuf::new)
+                }))
+                .is_some_and(|(file, base)| file != base && file.starts_with(base))
+        };
+        if !inside(&self.manifest_dir) && !self.out_dir.as_ref().is_some_and(inside) {
             return Err(AssetParseError::Outside { path });
         }
 
         Ok(path)
     }
+}
+
+// Cargo may spell the root physically and the manifest logically, or vice versa.
+fn strip_root(path: &Path, root: &Path) -> Option<PathBuf> {
+    let root = existing_lexical_path(root)?;
+    let relative = path.strip_prefix(&root).ok().or_else(|| {
+        let physical = dunce::canonicalize(&root).ok()?;
+        path.strip_prefix(&physical).ok().or_else(|| {
+            let prefix = path
+                .ancestors()
+                .skip(1)
+                .find(|ancestor| dunce::canonicalize(ancestor).is_ok_and(|dir| dir == physical))?;
+            path.strip_prefix(prefix).ok()
+        })
+    })?;
+    Some(relative.to_path_buf())
+}
+
+fn cargo_home(
+    configured: Option<std::ffi::OsString>,
+    home_dir: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    configured
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|home| home.join(".cargo")))
+}
+
+fn external_dependency(manifest_dir: &Path, cargo_home: &Path, root: &Path) -> bool {
+    // Cargo can run rustc from inside the downloaded crate, not the application's root.
+    if root.is_absolute() && strip_root(manifest_dir, root).is_some() {
+        return false;
+    }
+    ["registry/src", "git/checkouts"]
+        .iter()
+        .any(|cache| strip_root(manifest_dir, &cargo_home.join(cache)).is_some())
+}
+
+fn existing_lexical_path(path: &Path) -> Option<PathBuf> {
+    let mut normalized = PathBuf::new();
+    for component in std::path::absolute(path).ok()?.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    return None;
+                }
+            }
+            component => normalized.push(component),
+        }
+    }
+    normalized.exists().then_some(normalized)
 }
 
 /// Parse `T`, while also collecting the tokens it was parsed from.
@@ -448,6 +552,7 @@ enum AssetParseError {
     FileBaseUnavailable,
     DoesNotExist { path: PathBuf },
     Outside { path: PathBuf },
+    OutsideAssetRoot { path: PathBuf, root: PathBuf },
 }
 
 impl std::fmt::Display for AssetParseError {
@@ -461,6 +566,14 @@ impl std::fmt::Display for AssetParseError {
             }
             AssetParseError::Outside { path } => {
                 write!(f, "Path {} is outside of allowed folders.", path.display())
+            }
+            AssetParseError::OutsideAssetRoot { path, root } => {
+                write!(
+                    f,
+                    "Path {} is outside {ASSET_ROOT_ENV} {}.",
+                    path.display(),
+                    root.display()
+                )
             }
         }
     }
@@ -487,9 +600,9 @@ fn looks_like_rust_analyzer(span: &Span) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
-    use super::{AssetParseError, PathResolver};
+    use super::{AssetParseError, PathMode, PathResolver};
     use tempfile::TempDir;
 
     struct Ctx {
@@ -507,7 +620,7 @@ mod tests {
             std::fs::write(out_path.join("generated-asset.txt"), b"").unwrap();
 
             Self {
-                crate_root: PathResolver::get_manifest_dir(),
+                crate_root: dunce::canonicalize(env!("CARGO_MANIFEST_DIR")).unwrap(),
                 out_dir,
                 out_path,
             }
@@ -520,6 +633,7 @@ mod tests {
                 out_dir: Some(self.out_path.clone()),
                 file_path: Some(self.crate_root.join("src/lib.rs")),
                 looks_like_rust_analyzer: false,
+                mode: PathMode::Canonical,
             }
         }
     }
@@ -653,6 +767,7 @@ mod tests {
                 out_dir: Some(ctx.out_path.clone()),
                 file_path: Some(ctx.crate_root.join("src/lib.rs")),
                 looks_like_rust_analyzer: false,
+                mode: PathMode::Canonical,
             }
             .resolve(),
             Ok(ctx.out_path.join("generated-asset.txt")),
@@ -676,5 +791,164 @@ mod tests {
         let ctx = Ctx::init();
 
         assert!(ctx.create_resolver(&ctx.out_path).resolve().is_err());
+    }
+
+    fn asset_root_fixture() -> (TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("app/assets")).unwrap();
+        std::fs::create_dir_all(root.join("shared")).unwrap();
+        std::fs::write(root.join("app/assets/real.css"), b"").unwrap();
+        std::fs::write(root.join("shared/linked.css"), b"").unwrap();
+        (dir, root)
+    }
+
+    fn asset_root_resolver(root: &Path, src: &str, asset_root: Option<PathBuf>) -> PathResolver {
+        PathResolver {
+            src: src.into(),
+            manifest_dir: root.join("app"),
+            out_dir: None,
+            file_path: Some(root.join("app/src/main.rs")),
+            looks_like_rust_analyzer: false,
+            mode: asset_root.map_or(PathMode::Canonical, |root| PathMode::Lexical { root }),
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn asset_root_accepts_a_symlinked_asset_and_records_it_relative_to_the_root() {
+        let (_dir, root) = asset_root_fixture();
+        std::os::unix::fs::symlink(
+            "../../shared/linked.css",
+            root.join("app/assets/linked.css"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            asset_root_resolver(&root, "/assets/linked.css", None).resolve(),
+            Err(AssetParseError::Outside {
+                path: root.join("shared/linked.css"),
+            }),
+        );
+        assert_eq!(
+            asset_root_resolver(&root, "/assets/linked.css", Some(root.clone())).resolve_asset(),
+            Ok(super::ResolvedAsset {
+                source: root.join("app/assets/linked.css"),
+                recorded: "app/assets/linked.css".into(),
+            }),
+        );
+    }
+
+    #[test]
+    fn asset_root_resolves_file_paths() {
+        let (_dir, root) = asset_root_fixture();
+
+        assert_eq!(
+            asset_root_resolver(&root, "../assets/real.css", Some(root.clone())).resolve_asset(),
+            Ok(super::ResolvedAsset {
+                source: root.join("app/assets/real.css"),
+                recorded: "app/assets/real.css".into(),
+            }),
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_root_keeps_the_asset_link_and_accepts_both_root_spellings() {
+        let (_dir, root) = asset_root_fixture();
+        let alias_dir = tempfile::tempdir().unwrap();
+        let alias = alias_dir.path().join("workspace");
+        std::os::unix::fs::symlink(&root, &alias).unwrap();
+        std::os::unix::fs::symlink(
+            "../../shared/linked.css",
+            root.join("app/assets/linked.css"),
+        )
+        .unwrap();
+
+        let mut resolver = asset_root_resolver(&root, "../assets/linked.css", Some(alias.clone()));
+        resolver.manifest_dir = alias.join("app");
+        let asset = resolver.resolve_asset().unwrap();
+        assert_eq!(asset.recorded, Path::new("app/assets/linked.css"));
+        assert_eq!(asset.source, root.join("app/assets/linked.css"));
+
+        let logical = asset_root_resolver(&alias, "/assets/linked.css", Some(root))
+            .resolve_asset()
+            .unwrap();
+        assert_eq!(logical.recorded, asset.recorded);
+        assert_eq!(logical.source, alias.join("app/assets/linked.css"));
+    }
+
+    #[test]
+    fn only_downloaded_dependencies_outside_the_root_use_default_paths() {
+        let (_dir, root) = asset_root_fixture();
+        let app = root.join("app");
+        for home in [root.join(".cargo"), root.join("custom-home")] {
+            let configured = (home != root.join(".cargo")).then(|| home.clone().into_os_string());
+            let detected = super::cargo_home(configured, || Some(root.clone())).unwrap();
+            for cache in ["registry/src/index/pkg", "git/checkouts/pkg/rev"] {
+                let manifest = home.join(cache);
+                std::fs::create_dir_all(&manifest).unwrap();
+                assert!(super::external_dependency(&manifest, &detected, &app));
+                assert!(super::external_dependency(
+                    &manifest,
+                    &detected,
+                    Path::new(".")
+                ));
+                assert!(!super::external_dependency(&manifest, &detected, &root));
+            }
+            assert!(!super::external_dependency(
+                &root.join("shared"),
+                &detected,
+                &app
+            ));
+        }
+    }
+
+    #[test]
+    fn generated_assets_must_also_be_below_the_root() {
+        let (_dir, root) = asset_root_fixture();
+        let mut resolver = asset_root_resolver(&root, "", Some(root.join("app")));
+        resolver.out_dir = Some(root.join("shared"));
+        resolver.src = root.join("shared/linked.css");
+        assert!(matches!(
+            resolver.resolve_asset(),
+            Err(AssetParseError::OutsideAssetRoot { .. })
+        ));
+    }
+
+    #[test]
+    fn asset_root_rejects_paths_outside_the_crate() {
+        let (_dir, root) = asset_root_fixture();
+
+        assert_eq!(
+            asset_root_resolver(&root, "/../shared/linked.css", Some(root.clone())).resolve(),
+            Err(AssetParseError::Outside {
+                path: root.join("shared/linked.css"),
+            }),
+        );
+    }
+
+    #[test]
+    fn asset_root_rejects_missing_assets() {
+        let (_dir, root) = asset_root_fixture();
+
+        assert!(matches!(
+            asset_root_resolver(&root, "/assets/nope.css", Some(root.clone())).resolve(),
+            Err(AssetParseError::DoesNotExist { .. }),
+        ));
+    }
+
+    #[test]
+    fn asset_root_rejects_assets_outside_the_root() {
+        let (_dir, root) = asset_root_fixture();
+
+        assert_eq!(
+            asset_root_resolver(&root, "/assets/real.css", Some(root.join("shared")))
+                .resolve_asset(),
+            Err(AssetParseError::OutsideAssetRoot {
+                path: root.join("app/assets/real.css"),
+                root: root.join("shared"),
+            }),
+        );
     }
 }

@@ -4,11 +4,10 @@ use crate::{
     Result, StructuredOutput, serve::WebServer, verbosity_or_default,
 };
 use anyhow::{Context, Error, bail};
-use dx_asset_optimizer::process_file_to;
 use futures_util::{FutureExt, future::OptionFuture, pin_mut};
 use itertools::Itertools;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     env,
     time::{Duration, SystemTime},
 };
@@ -26,7 +25,7 @@ use tokio::{
 };
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
-use super::{BuildContext, BuildId, BuildMode, HotpatchModuleCache};
+use super::{BuildContext, BuildId, BuildMode, HotpatchModuleCache, asset_cache::AssetCache};
 use dioxus_cli_config::{ALWAYS_ON_TOP_ENV, APP_TITLE_ENV};
 
 /// The component of the serve engine that watches ongoing builds and manages their state, open handle,
@@ -62,6 +61,8 @@ pub(crate) struct AppBuilder {
 
     // If a build has already finished, we'll have its artifacts (rustc, link args, etc) to work with
     pub artifacts: Option<BuildArtifacts>,
+
+    asset_aliases: AssetAliases,
 
     /// The aslr offset of this running app
     pub aslr_reference: Option<u64>,
@@ -114,7 +115,239 @@ pub(crate) struct AppBuilder {
     pub profile_spans: Vec<BuildPhaseProfile>,
 }
 
+#[derive(Default)]
+struct AssetAliases {
+    targets: HashMap<PathBuf, Vec<AssetSource>>,
+}
+
+struct AssetSource {
+    path: PathBuf,
+    target: Option<PathBuf>,
+}
+
+impl AssetSource {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            target: dunce::canonicalize(&path).ok(),
+            path,
+        }
+    }
+
+    fn matches_target(&self, source: &Path, link_parent: Option<&Path>) -> bool {
+        self.target.as_ref().is_some_and(|target| {
+            source.starts_with(target)
+                || link_parent.is_some_and(|parent| parent.starts_with(target))
+        })
+    }
+
+    fn was_retargeted(&self, root: Option<&Path>, event: &Path) -> bool {
+        // An intermediate link in a chain can change without an event at the recorded path.
+        let plain = root.is_some_and(|root| {
+            self.target
+                .as_ref()
+                .and_then(|target| target.strip_prefix(root).ok())
+                == Some(self.path.as_path())
+        });
+        (!plain || self.path.starts_with(event))
+            && dunce::canonicalize(&self.path).ok() != self.target
+    }
+}
+
+impl AssetAliases {
+    fn event_source(event: &Path) -> Option<PathBuf> {
+        event.ancestors().find_map(|ancestor| {
+            let base = dunce::canonicalize(ancestor).ok()?;
+            let rest = event.strip_prefix(ancestor).ok()?;
+            Some(if rest.as_os_str().is_empty() {
+                base
+            } else {
+                base.join(rest)
+            })
+        })
+    }
+
+    fn sources(recorded: &Path) -> Vec<AssetSource> {
+        let mut paths = vec![AssetSource::new(recorded.to_owned())];
+        if recorded.is_dir() {
+            for entry in walkdir::WalkDir::new(recorded)
+                .min_depth(1)
+                .follow_links(true)
+            {
+                let path = match entry {
+                    Ok(entry) if entry.path_is_symlink() => entry.into_path(),
+                    Err(err) => {
+                        let Some(path) = err.path().filter(|path| path.is_symlink()) else {
+                            continue;
+                        };
+                        path.to_owned()
+                    }
+                    _ => continue,
+                };
+                paths.push(AssetSource::new(path));
+            }
+        }
+        paths
+    }
+
+    fn insert(&mut self, recorded: &Path) {
+        if recorded.is_relative() {
+            self.targets
+                .insert(recorded.to_owned(), Self::sources(recorded));
+        }
+    }
+
+    fn for_change(&mut self, event: &Path, source: &Path) -> impl Iterator<Item = &PathBuf> {
+        let root = (!self.targets.is_empty())
+            .then(env::current_dir)
+            .and_then(Result::ok);
+        let event = dunce::simplified(event);
+        let relative = root
+            .as_ref()
+            .and_then(|root| event.strip_prefix(root).ok())
+            .unwrap_or(event);
+        let link_parent = if root.is_some() && event.is_symlink() {
+            event.parent().and_then(Self::event_source)
+        } else {
+            None
+        };
+        self.targets
+            .iter_mut()
+            .filter_map(move |(recorded, targets)| {
+                let affected = targets.iter().any(|asset| {
+                    relative.starts_with(&asset.path)
+                        || asset.matches_target(source, link_parent.as_deref())
+                        || asset.was_retargeted(root.as_deref(), relative)
+                });
+                if affected {
+                    *targets = Self::sources(recorded);
+                }
+                (affected && recorded.exists()).then_some(recorded)
+            })
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn watcher_matches_all_recorded_paths_to_the_same_asset() {
+    let cwd = env::current_dir().unwrap();
+    let dir = tempfile::tempdir_in(&cwd).unwrap();
+    let file = dir.path().join("shared.css");
+    std::fs::write(&file, ".header {}").unwrap();
+    let link = dir.path().join("linked.css");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let chained = dir.path().join("chained.css");
+    std::os::unix::fs::symlink(&link, &chained).unwrap();
+    let mut aliases = AssetAliases::default();
+    let paths = [&file, &link, &chained].map(|p| p.strip_prefix(&cwd).unwrap().to_owned());
+    for recorded in &paths {
+        aliases.insert(recorded);
+    }
+    let original = dunce::canonicalize(&file).unwrap();
+    assert_eq!(
+        aliases.for_change(&file, &original).collect::<HashSet<_>>(),
+        HashSet::from([&paths[0], &paths[1], &paths[2]])
+    );
+    let replacement = dir.path().join("new.css");
+    std::fs::write(&replacement, ".new {}").unwrap();
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&replacement, &link).unwrap();
+    let target = dunce::canonicalize(&replacement).unwrap();
+    for event in [&link, &replacement] {
+        assert_eq!(
+            aliases.for_change(event, &target).collect::<HashSet<_>>(),
+            HashSet::from([&paths[1], &paths[2]])
+        );
+    }
+    assert!(aliases.for_change(&file, &original).eq([&paths[0]]));
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn replacing_a_directory_link_reloads_its_assets_and_tracks_the_new_targets() {
+    let cwd = env::current_dir().unwrap();
+    let dir = tempfile::tempdir_in(&cwd).unwrap();
+    let link = dir.path().join("assets");
+    let recorded = link.strip_prefix(&cwd).unwrap().join("style.css");
+    let mut aliases = AssetAliases::default();
+    for version in ["v1", "v2"] {
+        let target = dir.path().join(version);
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("style.css"), version).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        if version == "v1" {
+            aliases.insert(&recorded);
+            std::fs::remove_file(&link).unwrap();
+        }
+    }
+    let target = dunce::canonicalize(&link).unwrap();
+    let file = target.join("style.css");
+    assert!(aliases.for_change(&link, &target).eq([&recorded]));
+    assert!(aliases.for_change(&file, &file).eq([&recorded]));
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn folder_assets_track_external_targets_of_child_links() {
+    let cwd = env::current_dir().unwrap();
+    let dir = tempfile::tempdir_in(&cwd).unwrap();
+    let icons = dir.path().join("icons");
+    std::fs::create_dir(&icons).unwrap();
+    let recorded = icons.strip_prefix(&cwd).unwrap().to_owned();
+    let link = icons.join("logo.svg");
+    let mut aliases = AssetAliases::default();
+    for version in ["logo1.svg", "logo2.svg"] {
+        let file = dir.path().join(version);
+        std::fs::write(&file, version).unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let target = dunce::canonicalize(&file).unwrap();
+        if version == "logo1.svg" {
+            aliases.insert(&recorded);
+        } else {
+            assert!(aliases.for_change(&link, &target).eq([&recorded]));
+        }
+        assert!(aliases.for_change(&file, &target).eq([&recorded]));
+        std::fs::remove_file(&file).unwrap();
+        assert!(aliases.for_change(&file, &target).eq([&recorded]));
+        std::fs::write(&file, "restored").unwrap();
+        assert!(aliases.for_change(&file, &target).eq([&recorded]));
+        std::fs::remove_file(&link).unwrap();
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn removed_subtrees_resolve_against_the_existing_watch_directory() {
+    let cwd = env::current_dir().unwrap();
+    let dir = tempfile::tempdir_in(&cwd).unwrap();
+    let link = dir.path().join("icons");
+    let shared = dir.path().join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::create_dir(dir.path().join("app")).unwrap();
+    std::os::unix::fs::symlink(&shared, &link).unwrap();
+    let recorded = link.strip_prefix(&cwd).unwrap().to_owned();
+    let mut aliases = AssetAliases::default();
+    aliases.insert(&recorded);
+    let external = dir.path().join("external.svg");
+    std::fs::write(&external, "image").unwrap();
+    let new_link = shared.join("new.svg");
+    std::os::unix::fs::symlink(&external, &new_link).unwrap();
+    let target = dunce::canonicalize(&external).unwrap();
+    assert!(aliases.for_change(&new_link, &target).eq([&recorded]));
+    assert!(aliases.for_change(&external, &target).eq([&recorded]));
+    let event = dir.path().join("app/../shared/deleted/logo.svg");
+    let source = AssetAliases::event_source(&event).unwrap();
+    assert!(aliases.for_change(&event, &source).eq([&recorded]));
+}
+
 impl AppBuilder {
+    pub(crate) fn set_artifacts(&mut self, artifacts: BuildArtifacts) {
+        self.asset_aliases = AssetAliases::default();
+        for path in artifacts.assets.assets.keys() {
+            self.asset_aliases.insert(path);
+        }
+        self.artifacts = Some(artifacts);
+    }
+
     /// Create a new `AppBuilder` and immediately start a build process.
     ///
     /// This method initializes the builder with the provided `BuildRequest` and spawns an asynchronous
@@ -166,6 +399,7 @@ impl AppBuilder {
             spawn_handle: None,
             entropy_app_exe: None,
             artifacts: None,
+            asset_aliases: AssetAliases::default(),
             pid: None,
             modified_crates: HashSet::new(),
             profile_spans: Vec::new(),
@@ -812,6 +1046,7 @@ impl AppBuilder {
         let original = self.build.main_exe();
         let new = self.build.patch_exe(res.time_start);
         let asset_dir = self.build.bundle_asset_dir();
+        let asset_cache = AssetCache::new(&self.build.platform_dir());
 
         // Hotpatch asset!() calls
         for bundled in res.assets.unique_assets() {
@@ -827,13 +1062,14 @@ impl AppBuilder {
             // If this is a new asset, insert it into the artifacts so we can track it when hot reloading
             original_artifacts.assets.insert_asset(*bundled);
 
-            let from = dunce::canonicalize(PathBuf::from(bundled.absolute_source_path()))?;
+            let from = Path::new(bundled.recorded_source_path());
+            self.asset_aliases.insert(from);
 
             let to = asset_dir.join(bundled.bundled_path());
 
             tracing::debug!("Copying asset from patch: {}", from.display());
             let esbuild = crate::esbuild::Esbuild::path_if_installed();
-            if let Err(e) = process_file_to(bundled.options(), &from, &to, esbuild.as_deref()) {
+            if let Err(e) = asset_cache.process(bundled.options(), from, &to, esbuild.as_deref()) {
                 tracing::error!("Failed to copy asset: {e}");
                 continue;
             }
@@ -841,7 +1077,7 @@ impl AppBuilder {
             // If the emulator is android, we need to copy the asset to the device with `adb push asset /data/local/tmp/dx/assets/filename.ext`
             if self.build.bundle == BundleFormat::Android {
                 let bundled_name = PathBuf::from(bundled.bundled_path());
-                _ = self.copy_file_to_android_tmp(&from, &bundled_name).await;
+                _ = self.copy_file_to_android_tmp(&to, &bundled_name).await;
             }
         }
 
@@ -906,10 +1142,7 @@ impl AppBuilder {
     /// This will return the bundled name of the assets such that we can send it to the clients letting
     /// them know what to reload. It's not super important that this is robust since most clients will
     /// kick all stylsheets without necessarily checking the name.
-    pub(crate) async fn hotreload_bundled_assets(
-        &self,
-        changed_file: &PathBuf,
-    ) -> Option<Vec<PathBuf>> {
+    pub(crate) async fn hotreload_bundled_assets(&mut self, event: &Path) -> Option<Vec<PathBuf>> {
         let artifacts = self.artifacts.as_ref()?;
 
         // Use the build dir if there's no runtime asset dir as the override. For the case of ios apps,
@@ -920,42 +1153,47 @@ impl AppBuilder {
         };
 
         // Canonicalize the path as Windows may use long-form paths "\\\\?\\C:\\".
-        let changed_file = dunce::canonicalize(changed_file)
-            .inspect_err(|e| tracing::debug!("Failed to canonicalize hotreloaded asset: {e}"))
-            .ok()?;
-
-        // The asset might've been renamed thanks to the manifest, let's attempt to reload that too
-        let resources = artifacts.assets.get_assets_for_source(&changed_file)?;
+        let changed_file = AssetAliases::event_source(event)?;
+        let aliases = self.asset_aliases.for_change(event, &changed_file);
+        let resources = std::iter::once(&changed_file)
+            .filter(|path| path.exists())
+            .chain(aliases)
+            .filter_map(|path| artifacts.assets.get_assets_for_source(path))
+            .flatten()
+            .collect::<Vec<_>>();
         let mut bundled_names = Vec::new();
+        let asset_cache = AssetCache::new(&self.build.platform_dir());
         for resource in resources {
             let output_path = asset_dir.join(resource.bundled_path());
 
             tracing::debug!("Hotreloading asset {changed_file:?} in target {asset_dir:?}");
-
-            // Remove the old asset if it exists
-            _ = std::fs::remove_file(&output_path);
 
             // And then process the asset with the options into the **old** asset location. If we recompiled,
             // the asset would be in a new location because the contents and hash have changed. Since we are
             // hotreloading, we need to use the old asset location it was originally written to.
             let options = *resource.options();
             let esbuild = crate::esbuild::Esbuild::path_if_installed();
-            let res = process_file_to(&options, &changed_file, &output_path, esbuild.as_deref());
+            let source = Path::new(resource.recorded_source_path());
+            let res = asset_cache.reload(&options, source, &output_path, esbuild.as_deref());
             let bundled_name = PathBuf::from(resource.bundled_path());
             if let Err(e) = res {
                 tracing::debug!("Failed to hotreload asset {e}");
+                continue;
             }
 
             // If the emulator is android, we need to copy the asset to the device with `adb push asset /data/local/tmp/dx/assets/filename.ext`
-            if self.build.bundle == BundleFormat::Android {
-                _ = self
-                    .copy_file_to_android_tmp(&changed_file, &bundled_name)
-                    .await;
+            if self.build.bundle == BundleFormat::Android
+                && let Err(err) = self
+                    .copy_file_to_android_tmp(&output_path, &bundled_name)
+                    .await
+            {
+                tracing::error!("Failed to reload Android asset: {err}");
+                continue;
             }
             bundled_names.push(bundled_name);
         }
 
-        Some(bundled_names)
+        (!bundled_names.is_empty()).then_some(bundled_names)
     }
 
     /// Copy this file to the tmp folder on the android device, returning the path to the copied file
@@ -971,16 +1209,42 @@ impl AppBuilder {
         let target = dx_env::android_session_cache_dir().join(bundled_name);
         tracing::debug!("Pushing asset to device: {target:?}");
 
-        let res = Command::new(&self.build.workspace.android_tools()?.adb)
+        let tools = self.build.workspace.android_tools()?;
+        // adb push nests either kind of source inside an existing directory.
+        if bundled_name.file_name() != Some(bundled_name.as_os_str()) {
+            bail!("Expected a single bundled asset name");
+        }
+        let destination =
+            shell_words::quote(target.to_str().context("Invalid Android asset path")?);
+        let cleanup = if changed_file.is_dir() {
+            format!("rm -rf -- {destination}")
+        } else {
+            format!("if [ -d {destination} ]; then rm -rf -- {destination}; fi")
+        };
+        let remove = Command::new(&tools.adb)
+            .args(["shell", &cleanup])
+            .output()
+            .await?;
+        if !remove.status.success() {
+            bail!(
+                "Failed to replace Android asset: {}",
+                String::from_utf8_lossy(&remove.stderr)
+            );
+        }
+
+        let res = Command::new(&tools.adb)
             .arg("push")
             .arg(changed_file)
             .arg(&target)
             .output()
             .await
-            .context("Failed to push asset to device");
+            .context("Failed to push asset to device")?;
 
-        if let Err(e) = res {
-            tracing::debug!("Failed to push asset to device: {e}");
+        if !res.status.success() {
+            bail!(
+                "Failed to push asset to device: {}",
+                String::from_utf8_lossy(&res.stderr)
+            );
         }
 
         Ok(target)
