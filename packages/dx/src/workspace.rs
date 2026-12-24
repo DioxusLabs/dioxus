@@ -45,15 +45,21 @@ fn cargo_build_dir(metadata: &krates::cm::Metadata) -> PathBuf {
 fn default_package(
     metadata: &krates::cm::Metadata,
     manifest: &cargo_toml::Manifest,
-    dir: &Path,
 ) -> Option<krates::Kid> {
+    // Cargo resolves the nearest manifest even when invoked from a subdirectory.
+    let current = metadata.root_package();
+    if let Some(pkg) = current {
+        if pkg.manifest_path.parent() != Some(metadata.workspace_root.as_path()) {
+            return Some(pkg.id.clone().into());
+        }
+    }
+
     // Cargo expands globs and preserves default-member order. Without explicit defaults
     // it lists every member of a virtual workspace, where dx requires --package.
-    if dir == metadata.workspace_root.as_std_path()
-        && manifest
-            .workspace
-            .as_ref()
-            .is_some_and(|ws| !ws.default_members.is_empty())
+    if manifest
+        .workspace
+        .as_ref()
+        .is_some_and(|ws| !ws.default_members.is_empty())
     {
         for id in metadata.workspace_default_members.0.iter().flatten() {
             if metadata[id]
@@ -66,7 +72,7 @@ fn default_package(
         }
     }
 
-    metadata.root_package().map(|pkg| pkg.id.clone().into())
+    current.map(|pkg| pkg.id.clone().into())
 }
 
 fn has_dioxus_version_mismatch(dx: &Version, dioxus_versions: &[Version]) -> bool {
@@ -127,7 +133,6 @@ impl Workspace {
             None
         };
         let dir = manifest_dir.as_ref().map_or(cwd, |p| p.as_std_path());
-        let invocation_dir = dir.to_path_buf();
 
         let krates_future = tokio::task::spawn_blocking(move || -> Result<_> {
             let metadata = krates::cm::MetadataCommand::from(cmd).exec()?;
@@ -137,7 +142,7 @@ impl Workspace {
                 metadata.workspace_root.join("Cargo.toml").as_std_path(),
             )
             .context("Failed to load Cargo.toml")?;
-            let default_id = default_package(&metadata, &cargo_toml, &invocation_dir);
+            let default_id = default_package(&metadata, &cargo_toml);
 
             let mut builder = krates::Builder::new();
             builder.workspace(true);
@@ -196,8 +201,8 @@ impl Workspace {
             build_dir,
             settings,
             wasm_opt,
-            sysroot: sysroot.trim().into(),
-            rustc_version: rustc_version.trim().into(),
+            sysroot: sysroot.into(),
+            rustc_version,
             ignore,
             cargo_toml,
             android_tools,
@@ -756,6 +761,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn subdirectory_resolving_the_workspace_manifest_uses_its_defaults() {
+        let temp = tempfile::tempdir().unwrap();
+        workspace(temp.path(), r#"default-members = ["alpha"]"#);
+        let docs = temp.path().join("docs");
+        fs::create_dir(&docs).unwrap();
+        let ws = load(&docs, None).await;
+        assert_eq!(selected(&ws, None), "alpha");
+    }
+
+    #[tokio::test]
     async fn member_directory_wins_over_root_default() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -783,6 +798,19 @@ mod tests {
             ws.command_dir(),
             dunce::canonicalize(temp.path().join("project/beta")).unwrap()
         );
+
+        let args = crate::TargetArgs {
+            package: Some("alpha".into()),
+            platform: crate::Platform::Server,
+            ..Default::default()
+        };
+        let request = crate::BuildRequest::new(&args, ws.into()).await.unwrap();
+        let cargo_args = request.cargo_build_arguments(&crate::BuildMode::Base);
+        let manifest = cargo_args
+            .iter()
+            .position(|arg| arg == "--manifest-path")
+            .unwrap();
+        assert!(Path::new(&cargo_args[manifest + 1]).ends_with("alpha/Cargo.toml"));
     }
 
     #[tokio::test]

@@ -739,7 +739,16 @@ impl BuildRequest {
         // - The linker since we override it for Android and hotpatching
         // - RUSTFLAGS since we also override it for Android and hotpatching
         let cargo_config = match &workspace.manifest_dir {
-            Some(dir) => cargo_config2::Config::load_with_cwd(dir),
+            Some(dir) => {
+                // cargo-config2 runs its cfg probe from dx's cwd. Point it at the
+                // toolchain's Cargo so it finds the matching rustc beside it.
+                let cargo = workspace
+                    .sysroot
+                    .join("bin")
+                    .join(format!("cargo{}", std::env::consts::EXE_SUFFIX));
+                let options = cargo_config2::ResolveOptions::default().cargo(cargo);
+                cargo_config2::Config::load_with_options(dir, options)
+            }
             None => cargo_config2::Config::load(),
         }?;
         let mut custom_linker = cargo_config.linker(triple.to_string()).ok().flatten();
@@ -1730,10 +1739,10 @@ impl BuildRequest {
         };
         cargo_args.push(self.executable_name().to_string());
 
-        // `dx print` also emits these arguments for use outside the workspace.
-        if let Some(dir) = &self.workspace.manifest_dir {
+        // Resolver 1 applies feature flags to the current manifest even with -p.
+        if self.workspace.manifest_dir.is_some() {
             cargo_args.push("--manifest-path".to_string());
-            cargo_args.push(dir.join("Cargo.toml").into_string());
+            cargo_args.push(self.package().manifest_path.to_string());
         }
 
         // Set offline/locked/frozen
