@@ -8,3 +8,6 @@ publish = false
 
 [dependencies]
 dioxus = { workspace = true, features = ["web", "router"]}
+
+[lints]
+workspace = true

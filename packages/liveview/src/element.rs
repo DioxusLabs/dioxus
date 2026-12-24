@@ -1,8 +1,8 @@
-use dioxus_core::ElementId;
 use dioxus_html::{
     MountedResult, RenderedElementBacking,
     geometry::{PixelsRect, PixelsSize, PixelsVector2D},
 };
+use dioxus_vdom::ElementId;
 
 use crate::query::QueryEngine;
 
@@ -133,6 +133,27 @@ impl RenderedElementBacking for LiveviewElement {
 
         let fut = self.query.new_query::<bool>(&script).resolve();
 
+        Box::pin(async move {
+            match fut.await {
+                Ok(true) => Ok(()),
+                Ok(false) => MountedResult::Err(dioxus_html::MountedError::OperationFailed(
+                    Box::new(DesktopQueryError::FailedToQuery),
+                )),
+                Err(err) => {
+                    MountedResult::Err(dioxus_html::MountedError::OperationFailed(Box::new(err)))
+                }
+            }
+        })
+    }
+
+    fn await_all_animations(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = MountedResult<()>>>> {
+        let script = format!(
+            "return window.interpreter.awaitAllAnimations({});",
+            self.id.raw()
+        );
+        let fut = self.query.new_query::<bool>(&script).resolve();
         Box::pin(async move {
             match fut.await {
                 Ok(true) => Ok(()),

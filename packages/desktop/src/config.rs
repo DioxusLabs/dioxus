@@ -1,4 +1,4 @@
-use dioxus_core::{LaunchConfig, VirtualDom};
+use dioxus_vdom::{LaunchConfig, VirtualDom};
 use std::path::PathBuf;
 use std::{borrow::Cow, sync::Arc};
 use tao::window::{Icon, WindowBuilder};
@@ -84,6 +84,8 @@ pub struct WindowConfig {
     pub(crate) disable_file_drop_handler: bool,
     pub(crate) additional_windows_args: Option<String>,
     pub(crate) navigation_handler: Option<NavigationHandler>,
+    #[cfg(target_os = "ios")]
+    pub(crate) input_accessory_view_builder: Option<Box<wry::InputAccessoryViewBuilder>>,
 
     #[allow(clippy::type_complexity)]
     pub(crate) on_window: Option<Box<dyn FnMut(Arc<Window>, &mut VirtualDom) + 'static>>,
@@ -122,6 +124,8 @@ impl WindowConfig {
             on_window: None,
             additional_windows_args: None,
             navigation_handler: None,
+            #[cfg(target_os = "ios")]
+            input_accessory_view_builder: None,
         }
     }
 
@@ -308,6 +312,25 @@ impl WindowConfig {
     /// Return true to allow navigation inside the webview, false to block.
     pub fn with_navigation_handler(mut self, f: impl Fn(&str) -> bool + 'static) -> Self {
         self.navigation_handler = Some(Box::new(f));
+        self
+    }
+
+    /// Replaces the view iOS shows above the keyboard while a field in the
+    /// webview is focused. By default WKWebView shows its form navigation bar
+    /// there, with buttons that move between fields and dismiss the keyboard.
+    ///
+    /// The closure is called with the webview whenever the keyboard asks for
+    /// the view. Returning `None` removes the bar, and returning a view shows
+    /// that view instead.
+    ///
+    /// See [`wry::WebViewBuilderExtIos::with_input_accessory_view_builder`].
+    #[cfg(target_os = "ios")]
+    pub fn with_input_accessory_view_builder(
+        mut self,
+        builder: impl Fn(&objc2_ui_kit::UIView) -> Option<objc2::rc::Retained<objc2_ui_kit::UIView>>
+        + 'static,
+    ) -> Self {
+        self.input_accessory_view_builder = Some(Box::new(builder));
         self
     }
 }
@@ -542,11 +565,54 @@ impl Config {
         self.window = self.window.with_navigation_handler(f);
         self
     }
+
+    /// Replaces the view iOS shows above the keyboard while a field in the
+    /// webview is focused. By default WKWebView shows its form navigation bar
+    /// there, with buttons that move between fields and dismiss the keyboard.
+    ///
+    /// The closure is called with the webview whenever the keyboard asks for
+    /// the view. Returning `None` removes the bar, and returning a view shows
+    /// that view instead.
+    ///
+    /// See [`wry::WebViewBuilderExtIos::with_input_accessory_view_builder`].
+    #[cfg(target_os = "ios")]
+    pub fn with_input_accessory_view_builder(
+        mut self,
+        builder: impl Fn(&objc2_ui_kit::UIView) -> Option<objc2::rc::Retained<objc2_ui_kit::UIView>>
+        + 'static,
+    ) -> Self {
+        self.window = self.window.with_input_accessory_view_builder(builder);
+        self
+    }
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(all(test, target_os = "ios"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stores_the_input_accessory_view_builder() {
+        assert!(Config::new().window.input_accessory_view_builder.is_none());
+        assert!(WindowConfig::new().input_accessory_view_builder.is_none());
+        assert!(
+            Config::new()
+                .with_input_accessory_view_builder(|_| None)
+                .window
+                .input_accessory_view_builder
+                .is_some()
+        );
+        assert!(
+            WindowConfig::new()
+                .with_input_accessory_view_builder(|_| None)
+                .input_accessory_view_builder
+                .is_some()
+        );
     }
 }
 

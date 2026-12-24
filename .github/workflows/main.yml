@@ -56,7 +56,7 @@ jobs:
               - 'Makefile.toml'
       - id: toolchains
         run: |
-          echo "rust_stable=1.94.0" >> "$GITHUB_OUTPUT"
+          echo "rust_stable=1.96.1" >> "$GITHUB_OUTPUT"
           echo "rust_nightly=nightly-2026-05-01" >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------
@@ -118,11 +118,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --examples --tests --all-features --all-targets -- -D warnings
       - name: Check schema
-        run: cargo run -p dioxus-cli -- config schema --out packages/cli/schema.json
+        run: cargo run -p dioxus-cli -- config schema --out packages/dx/schema.json
       - name: Verify schema is up to date
         run: |
-          if ! git diff --exit-code packages/cli/schema.json; then
-            echo "::error::Schema is out of date. Run 'dx config schema --out packages/cli/schema.json' and commit the changes."
+          if ! git diff --exit-code packages/dx/schema.json; then
+            echo "::error::Schema is out of date. Run 'dx config schema --out packages/dx/schema.json' and commit the changes."
             exit 1
           fi
       - name: Verify MSRV
@@ -364,7 +364,7 @@ jobs:
           - { os: warp-ubuntu-latest-x64-8x, name: "Linux (stable)", toolchain: "${{ needs.rust.outputs.rust_stable }}", targets: "x86_64-unknown-linux-gnu,wasm32-unknown-unknown" }
           - { os: warp-ubuntu-latest-x64-8x, name: "Linux (beta)", toolchain: beta, targets: "x86_64-unknown-linux-gnu,wasm32-unknown-unknown" }
           - { os: warp-macos-latest-arm64-6x, name: "macOS (stable)", toolchain: "${{ needs.rust.outputs.rust_stable }}", targets: "aarch64-apple-darwin,wasm32-unknown-unknown" }
-          - { os: warp-macos-latest-arm64-6x, name: "macOS (beta)", toolchain: beta, targets: "aarch64-apple-darwin,wasm32-unknown-unknown" }
+          # - { os: warp-macos-latest-arm64-6x, name: "macOS (beta)", toolchain: beta, targets: "aarch64-apple-darwin,wasm32-unknown-unknown" }
     steps:
       # Do our best to cache the toolchain and node install steps
       - uses: actions/checkout@v5

@@ -19,3 +19,6 @@ chrono = { workspace = true, features = ["serde"] }
 [features]
 web = ["dioxus/web"]
 server = ["dioxus/server"]
+
+[lints]
+workspace = true
