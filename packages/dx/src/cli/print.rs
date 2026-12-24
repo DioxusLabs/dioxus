@@ -31,6 +31,8 @@ pub(crate) struct PrintCargoArgs {
     /// - Pretty JSON style prints the arguments as pretty JSON
     /// - Args style prints only the arguments, one per line, without any environment variables.
     /// - Env style prints only the environment variables, one key-pair per line, without any arguments.
+    ///
+    /// With --manifest-path, run non-shell output from the directory containing that manifest.
     #[clap(long)]
     pub(crate) style: Option<PrintStyle>,
 }
@@ -65,7 +67,12 @@ impl Print {
                 let mode = BuildMode::Base;
                 let args = targets.client.cargo_build_arguments(&mode);
                 let env = targets.client.cargo_build_env_vars(&mode)?;
-                Self::print_as_unified_command(&env, &args, &opts.style);
+                Self::print_as_unified_command(
+                    &env,
+                    &args,
+                    &opts.style,
+                    targets.client.workspace.manifest_dir.as_deref(),
+                );
                 Ok(StructuredOutput::PrintCargoArgs {
                     args,
                     env: env
@@ -82,7 +89,12 @@ impl Print {
                     .context("No server target found, cannot print server args")?;
                 let args = server.cargo_build_arguments(&mode);
                 let env = server.cargo_build_env_vars(&mode)?;
-                Self::print_as_unified_command(&env, &args, &print_cargo_args.style);
+                Self::print_as_unified_command(
+                    &env,
+                    &args,
+                    &print_cargo_args.style,
+                    server.workspace.manifest_dir.as_deref(),
+                );
                 Ok(StructuredOutput::PrintCargoArgs {
                     args,
                     env: env
@@ -102,6 +114,7 @@ impl Print {
         env: &[(Cow<'static, str>, OsString)],
         args: &[String],
         style: &Option<PrintStyle>,
+        manifest_dir: Option<&krates::Utf8Path>,
     ) {
         let style = style.clone().unwrap_or({
             if cfg!(unix) || std::env::var("MSYSTEM").is_ok() || std::env::var("CYGWIN").is_ok() {
@@ -137,10 +150,17 @@ impl Print {
                 for arg in args {
                     cmd.push_str(&format!(" {}", shell_words::quote(arg)));
                 }
-                println!("{}", cmd);
+                if let Some(dir) = manifest_dir {
+                    println!("(cd {} && {cmd})", shell_words::quote(dir.as_str()));
+                } else {
+                    println!("{cmd}");
+                }
             }
             PrintStyle::Cmd => {
                 let mut cmd = String::new();
+                if let Some(dir) = manifest_dir {
+                    cmd.push_str(&format!("cd /d \"{dir}\" && "));
+                }
                 for (key, value) in env {
                     cmd.push_str(&format!(
                         "set {}={} && ",
@@ -181,7 +201,9 @@ impl Print {
         let mut needs_escape = s.is_empty();
         for ch in s.chars() {
             match ch {
-                '"' | '\t' | '\n' | ' ' => needs_escape = true,
+                '"' | '\t' | '\n' | ' ' | '&' | '|' | '<' | '>' | '^' | '(' | ')' => {
+                    needs_escape = true
+                }
                 _ => {}
             }
         }

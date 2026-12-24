@@ -134,6 +134,9 @@ impl TraceController {
         run_app: impl FnOnce(Commands, Self) -> Pin<Box<dyn Future<Output = Result<StructuredOutput>>>>,
     ) -> StructuredOutput {
         let args = Cli::parse();
+        if let Err(err) = args.validate_manifest_path() {
+            err.exit();
+        }
         let tui_active = Arc::new(AtomicBool::new(false));
         let is_serve_cmd = matches!(args.action, Commands::Serve(_));
 

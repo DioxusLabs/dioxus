@@ -1,7 +1,7 @@
-use crate::CliSettings;
 use crate::Result;
 use crate::styles::GLOW_STYLE;
 use crate::{AndroidTools, config::DioxusConfig};
+use crate::{CliSettings, Verbosity};
 use anyhow::{Context, bail};
 use ignore::gitignore::Gitignore;
 use krates::{Cmd, Krates, NodeId};
@@ -14,6 +14,9 @@ use tokio::process::Command;
 
 pub struct Workspace {
     pub(crate) krates: Krates,
+    /// Absolute directory of an explicit --manifest-path, independent of the selected package.
+    pub(crate) manifest_dir: Option<krates::Utf8PathBuf>,
+    default_package: Option<NodeId>,
     /// Cargo's target dir, as reported by `cargo metadata`.
     pub(crate) target_dir: PathBuf,
     /// Where cargo keeps intermediate artifacts (fingerprints, deps). This is the target dir
@@ -39,6 +42,39 @@ fn cargo_build_dir(metadata: &krates::cm::Metadata) -> PathBuf {
         .to_path_buf()
 }
 
+fn default_package(
+    metadata: &krates::cm::Metadata,
+    manifest: &cargo_toml::Manifest,
+) -> Option<krates::Kid> {
+    // Cargo resolves the nearest manifest even when invoked from a subdirectory.
+    let current = metadata.root_package();
+    if let Some(pkg) = current {
+        if pkg.manifest_path.parent() != Some(metadata.workspace_root.as_path()) {
+            return Some(pkg.id.clone().into());
+        }
+    }
+
+    // Cargo expands globs and preserves default-member order. Without explicit defaults
+    // it lists every member of a virtual workspace, where dx requires --package.
+    if manifest
+        .workspace
+        .as_ref()
+        .is_some_and(|ws| !ws.default_members.is_empty())
+    {
+        for id in metadata.workspace_default_members.0.iter().flatten() {
+            if metadata[id]
+                .targets
+                .iter()
+                .any(|t| t.kind.contains(&krates::cm::TargetKind::Bin))
+            {
+                return Some(id.clone().into());
+            }
+        }
+    }
+
+    current.map(|pkg| pkg.id.clone().into())
+}
+
 fn has_dioxus_version_mismatch(dx: &Version, dioxus_versions: &[Version]) -> bool {
     let dx_version = (dx.major, dx.minor, &dx.build);
     let versions = dioxus_versions.iter().map(|v| (v.major, v.minor, &v.build));
@@ -55,7 +91,7 @@ static WORKSPACE_CACHE: tokio::sync::Mutex<Option<Arc<Workspace>>> =
     tokio::sync::Mutex::const_new(None);
 
 impl Workspace {
-    /// Load the workspace from the current directory. This is cached and will only be loaded once.
+    /// Load the workspace from the explicit manifest or the current directory.
     pub async fn current() -> Result<Arc<Workspace>> {
         // Lock the workspace to prevent multiple threads from loading it at the same time
         // If loading the workspace failed the first time, it won't be set and therefore permeate an error.
@@ -64,24 +100,54 @@ impl Workspace {
             return Ok(ws.clone());
         }
 
-        let krates_future = tokio::task::spawn_blocking(|| {
-            let manifest_options = crate::logging::VERBOSITY.get().unwrap();
-            let lock_options = LockOptions {
-                frozen: manifest_options.frozen,
-                locked: manifest_options.locked,
-                offline: manifest_options.offline,
-            };
+        let options = crate::logging::VERBOSITY.get().unwrap();
+        let workspace = Arc::new(Self::load(options, &std::env::current_dir()?).await?);
+        lock.replace(workspace.clone());
+        Ok(workspace)
+    }
 
-            let mut cmd = Cmd::new();
-            cmd.lock_opts(lock_options);
+    async fn load(options: &Verbosity, cwd: &Path) -> Result<Self> {
+        let mut cmd = Cmd::new();
+        let lock_options = LockOptions {
+            frozen: options.frozen,
+            locked: options.locked,
+            offline: options.offline,
+        };
+        cmd.lock_opts(lock_options);
+        let manifest_dir = if let Some(path) = &options.manifest_path {
+            let path = cwd.join(path);
+            // krates::Cmd always substitutes "Cargo.toml" for the supplied file name.
+            if !path.ends_with("Cargo.toml") || !path.is_file() {
+                bail!(
+                    "--manifest-path must point to a Cargo.toml file: {}",
+                    path.display()
+                );
+            }
+            let dir = dunce::canonicalize(path.parent().context("Missing manifest directory")?)?;
+            let dir = krates::Utf8PathBuf::from_path_buf(dir)
+                .map_err(|path| anyhow::anyhow!("Non-UTF-8 manifest path: {}", path.display()))?;
+            cmd.manifest_path(dir.join("Cargo.toml"));
+            Some(dir)
+        } else {
+            cmd.current_dir(cwd);
+            None
+        };
+        let dir = manifest_dir.as_ref().map_or(cwd, |p| p.as_std_path());
 
+        let krates_future = tokio::task::spawn_blocking(move || -> Result<_> {
             let metadata = krates::cm::MetadataCommand::from(cmd).exec()?;
             let target_dir = metadata.target_directory.as_std_path().to_path_buf();
             let build_dir = cargo_build_dir(&metadata);
+            let cargo_toml = crate::cargo_toml::load_manifest_from_path(
+                metadata.workspace_root.join("Cargo.toml").as_std_path(),
+            )
+            .context("Failed to load Cargo.toml")?;
+            let default_id = default_package(&metadata, &cargo_toml);
 
             let mut builder = krates::Builder::new();
             builder.workspace(true);
-            let res = builder.build_with_metadata(metadata, |_| {})?;
+            let krates: Krates = builder.build_with_metadata(metadata, |_| {})?;
+            let default_package = default_id.and_then(|id| krates.nid_for_kid(&id));
 
             if !lock_options.offline {
                 if let Ok(res) = std::env::var("SIMULATE_SLOW_NETWORK") {
@@ -89,7 +155,7 @@ impl Workspace {
                 }
             }
 
-            Ok((res, target_dir, build_dir)) as Result<(Krates, PathBuf, PathBuf), krates::Error>
+            Ok((krates, default_package, target_dir, build_dir, cargo_toml))
         });
 
         let spin_future = async move {
@@ -108,22 +174,16 @@ impl Workspace {
             }
         };
 
-        let (krates, target_dir, build_dir) = tokio::select! {
-            f = krates_future => {
-                let res = f?;
-                if let Err(krates::Error::Metadata(e)) = res {
-                    bail!("{e}");
-                }
-                res?
-            },
+        let (krates, default_package, target_dir, build_dir, cargo_toml) = tokio::select! {
+            f = krates_future => f??,
             _ = spin_future => bail!("cargo metadata took too long to respond, try again with --offline"),
         };
 
         let settings = CliSettings::global_or_default();
-        let sysroot = Self::get_rustc_sysroot()
+        let sysroot = Self::get_rustc_sysroot(dir)
             .await
             .context("Failed to get rustc sysroot")?;
-        let rustc_version = Self::get_rustc_version()
+        let rustc_version = Self::get_rustc_version(dir)
             .await
             .context("Failed to get rustc version")?;
 
@@ -131,25 +191,22 @@ impl Workspace {
 
         let ignore = Self::workspace_gitignore(krates.workspace_root().as_std_path());
 
-        let cargo_toml = crate::cargo_toml::load_manifest_from_path(
-            krates.workspace_root().join("Cargo.toml").as_std_path(),
-        )
-        .context("Failed to load Cargo.toml")?;
-
         let android_tools = AndroidTools::current();
 
-        let workspace = Arc::new(Self {
+        let workspace = Self {
             krates,
+            manifest_dir,
+            default_package,
             target_dir,
             build_dir,
             settings,
             wasm_opt,
-            sysroot: sysroot.trim().into(),
-            rustc_version: rustc_version.trim().into(),
+            sysroot: sysroot.into(),
+            rustc_version,
             ignore,
             cargo_toml,
             android_tools,
-        });
+        };
 
         tracing::debug!(
             r#"Initialized workspace:
@@ -172,8 +229,6 @@ impl Workspace {
                 .join(", ")
         );
 
-        lock.replace(workspace.clone());
-
         Ok(workspace)
     }
 
@@ -190,6 +245,12 @@ impl Workspace {
     pub async fn reload() -> Result<Arc<Workspace>> {
         WORKSPACE_CACHE.lock().await.take();
         Self::current().await
+    }
+
+    pub(crate) fn command_dir(&self) -> &Path {
+        self.manifest_dir
+            .as_ref()
+            .map_or(Path::new("."), |dir| dir.as_std_path())
     }
 
     pub fn android_tools(&self) -> Result<Arc<AndroidTools>> {
@@ -363,76 +424,15 @@ impl Workspace {
             return Ok(self.krates.nid_for_kid(kid).unwrap());
         };
 
-        // if we have default members specified, try them first
-        if let Some(ws) = &self.cargo_toml.workspace {
-            for default in &ws.default_members {
-                let mut workspace_members = self.krates.workspace_members();
-                let default_member_path = std::fs::canonicalize(default).unwrap();
-
-                let found = workspace_members.find_map(|node| {
-                    if let krates::Node::Krate { id, krate, .. } = node {
-                        // Skip this default member if it doesn't have any binary targets
-                        if !krate
-                            .targets
-                            .iter()
-                            .any(|t| t.kind.contains(&krates::cm::TargetKind::Bin))
-                        {
-                            return None;
-                        }
-                        let member_path =
-                            std::fs::canonicalize(krate.manifest_path.parent().unwrap()).unwrap();
-                        if member_path == default_member_path {
-                            return Some(id);
-                        }
-                    }
-                    None
-                });
-
-                if let Some(kid) = found {
-                    return Ok(self.krates.nid_for_kid(kid).unwrap());
-                }
-            }
-        }
-
-        // Otherwise find the package that is the closest parent of the current directory
-        let current_dir = std::env::current_dir()?;
-        let current_dir = current_dir.as_path();
-
-        // Go through each member and find the path that is a parent of the current directory
-        let mut closest_parent = None;
-        for member in self.krates.workspace_members() {
-            if let krates::Node::Krate { id, krate, .. } = member {
-                let member_path = krate.manifest_path.parent().unwrap();
-                if let Ok(path) = current_dir.strip_prefix(member_path.as_std_path()) {
-                    let len = path.components().count();
-                    match closest_parent {
-                        Some((_, closest_parent_len)) => {
-                            if len < closest_parent_len {
-                                closest_parent = Some((id, len));
-                            }
-                        }
-                        None => {
-                            closest_parent = Some((id, len));
-                        }
-                    }
-                }
-            }
-        }
-
-        let kid = closest_parent
-        .map(|(id, _)| id)
-        .with_context(|| {
-            let bin_targets = self.krates.workspace_members().filter_map(|krate|match krate {
-                krates::Node::Krate { krate, .. } if krate.targets.iter().any(|t| t.kind.contains(&krates::cm::TargetKind::Bin))=> {
+        self.default_package.with_context(|| {
+            let bin_targets = self.krates.workspace_members().filter_map(|node| match node {
+                krates::Node::Krate { krate, .. } if krate.targets.iter().any(|t| t.kind.contains(&krates::cm::TargetKind::Bin)) => {
                     Some(format!("- {}", krate.name))
                 }
-                _ => None
+                _ => None,
             }).collect::<Vec<_>>();
             format!("Failed to find binary package to build.\nYou need to either run dx from inside a binary crate or specify a binary package to build with the `--package` flag. Try building again with one of the binary packages in the workspace:\n{}", bin_targets.join("\n"))
-        })?;
-
-        let package = self.krates.nid_for_kid(kid).unwrap();
-        Ok(package)
+        })
     }
 
     /// Load the Dioxus.toml configuration for a package.
@@ -607,24 +607,28 @@ impl Workspace {
             .map(|s| String::from_utf8_lossy(&s.stdout).trim().to_string().into())
     }
 
-    pub async fn get_rustc_sysroot() -> Result<String, anyhow::Error> {
-        let sysroot = Command::new("rustc")
-            .args(["--print", "sysroot"])
+    async fn rustc_output(dir: &Path, args: &[&str]) -> Result<String> {
+        let output = Command::new("rustc")
+            .current_dir(dir)
+            .args(args)
             .output()
-            .await
-            .map(|out| String::from_utf8(out.stdout).map(|s| s.trim().to_string()))?
-            .context("Failed to extract rustc sysroot output")?;
-        Ok(sysroot)
+            .await?;
+        if !output.status.success() {
+            bail!(
+                "rustc {} failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
     }
 
-    pub async fn get_rustc_version() -> Result<String> {
-        let rustc_version = Command::new("rustc")
-            .args(["--version"])
-            .output()
-            .await
-            .map(|out| String::from_utf8(out.stdout))?
-            .context("Failed to extract rustc version output")?;
-        Ok(rustc_version)
+    pub async fn get_rustc_sysroot(dir: &Path) -> Result<String> {
+        Self::rustc_output(dir, &["--print", "sysroot"]).await
+    }
+
+    pub async fn get_rustc_version(dir: &Path) -> Result<String> {
+        Self::rustc_output(dir, &["--version"]).await
     }
 
     /// Returns the properly canonicalized path to the dx executable, used for linking and wrapping rustc
@@ -701,9 +705,158 @@ impl std::fmt::Debug for Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{cargo_build_dir, has_dioxus_version_mismatch};
+    use super::{Verbosity, Workspace, cargo_build_dir, has_dioxus_version_mismatch};
     use krates::semver::Version;
-    use std::path::PathBuf;
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
+
+    fn workspace(root: &Path, defaults: &str) {
+        fs::create_dir_all(root).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("[workspace]\nmembers = [\"alpha\", \"beta\"]\n{defaults}\n"),
+        )
+        .unwrap();
+        for member in ["alpha", "beta"] {
+            let dir = root.join(member);
+            fs::create_dir_all(dir.join("src")).unwrap();
+            fs::write(
+                dir.join("Cargo.toml"),
+                format!("[package]\nname = \"{member}\"\nversion = \"0.1.0\"\n"),
+            )
+            .unwrap();
+            fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+        }
+    }
+
+    async fn load(cwd: &Path, manifest_path: Option<PathBuf>) -> Workspace {
+        let options = Verbosity {
+            manifest_path,
+            offline: true,
+            ..Default::default()
+        };
+        Workspace::load(&options, &dunce::canonicalize(cwd).unwrap())
+            .await
+            .unwrap()
+    }
+
+    fn selected(ws: &Workspace, package: Option<&str>) -> String {
+        let id = ws.find_main_package(package.map(str::to_owned)).unwrap();
+        ws.krates[id].name.to_string()
+    }
+
+    #[tokio::test]
+    async fn workspace_root_uses_first_binary_default_member() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        workspace(&root, r#"default-members = ["beta", "alpha"]"#);
+        let ws = load(&root, None).await;
+        assert_eq!(selected(&ws, None), "beta");
+
+        fs::rename(root.join("beta/src/main.rs"), root.join("beta/src/lib.rs")).unwrap();
+        let ws = load(temp.path(), Some(root.join("Cargo.toml"))).await;
+        assert_eq!(selected(&ws, None), "alpha");
+    }
+
+    #[tokio::test]
+    async fn subdirectory_resolving_the_workspace_manifest_uses_its_defaults() {
+        let temp = tempfile::tempdir().unwrap();
+        workspace(temp.path(), r#"default-members = ["alpha"]"#);
+        let docs = temp.path().join("docs");
+        fs::create_dir(&docs).unwrap();
+        let ws = load(&docs, None).await;
+        assert_eq!(selected(&ws, None), "alpha");
+    }
+
+    #[tokio::test]
+    async fn member_directory_wins_over_root_default() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        workspace(
+            root,
+            "default-members = [\".\"]\n[package]\nname = \"app\"\nversion = \"0.1.0\"",
+        );
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+        let ws = load(&root.join("beta/src"), None).await;
+        assert_eq!(selected(&ws, None), "beta");
+    }
+
+    #[tokio::test]
+    async fn explicit_member_overrides_defaults_but_not_package() {
+        let temp = tempfile::tempdir().unwrap();
+        workspace(
+            &temp.path().join("project"),
+            r#"default-members = ["alpha"]"#,
+        );
+        let ws = load(temp.path(), Some("project/beta/Cargo.toml".into())).await;
+        assert_eq!(selected(&ws, None), "beta");
+        assert_eq!(selected(&ws, Some("alpha")), "alpha");
+        assert_eq!(
+            ws.command_dir(),
+            dunce::canonicalize(temp.path().join("project/beta")).unwrap()
+        );
+
+        let args = crate::TargetArgs {
+            package: Some("alpha".into()),
+            platform: crate::Platform::Server,
+            ..Default::default()
+        };
+        let request = crate::BuildRequest::new(&args, ws.into()).await.unwrap();
+        let cargo_args = request.cargo_build_arguments(&crate::BuildMode::Base);
+        let manifest = cargo_args
+            .iter()
+            .position(|arg| arg == "--manifest-path")
+            .unwrap();
+        assert!(Path::new(&cargo_args[manifest + 1]).ends_with("alpha/Cargo.toml"));
+    }
+
+    #[tokio::test]
+    async fn custom_plist_is_read_from_the_selected_package() {
+        let temp = tempfile::tempdir().unwrap();
+        workspace(temp.path(), r#"default-members = ["alpha"]"#);
+        fs::write(
+            temp.path().join("alpha/Dioxus.toml"),
+            "[application]\nios_info_plist = \"custom.plist\"",
+        )
+        .unwrap();
+        fs::write(temp.path().join("alpha/custom.plist"), "alpha").unwrap();
+        let ws = load(temp.path(), Some("Cargo.toml".into())).await;
+        let args = crate::TargetArgs {
+            platform: crate::Platform::Server,
+            ..Default::default()
+        };
+        let request = crate::BuildRequest::new(&args, ws.into()).await.unwrap();
+        assert_eq!(
+            request
+                .info_plist_contents(crate::BundleFormat::Ios)
+                .unwrap(),
+            "alpha"
+        );
+    }
+
+    #[tokio::test]
+    async fn virtual_workspace_without_defaults_requires_package() {
+        let temp = tempfile::tempdir().unwrap();
+        workspace(temp.path(), "");
+        let ws = load(temp.path(), None).await;
+        assert!(ws.find_main_package(None).is_err());
+    }
+
+    #[tokio::test]
+    async fn invalid_manifest_does_not_fall_back_to_neighboring_cargo_toml() {
+        let temp = tempfile::tempdir().unwrap();
+        workspace(temp.path(), "");
+        fs::write(temp.path().join("other.toml"), "").unwrap();
+        let options = Verbosity {
+            manifest_path: Some("other.toml".into()),
+            offline: true,
+            ..Default::default()
+        };
+        assert!(Workspace::load(&options, temp.path()).await.is_err());
+    }
 
     fn metadata(build_directory: Option<&str>) -> krates::cm::Metadata {
         let build_directory = match build_directory {

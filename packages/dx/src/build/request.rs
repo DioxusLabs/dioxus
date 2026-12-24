@@ -431,9 +431,16 @@ impl BuildRequest {
 
         // Load config from Dioxus.toml and/or inline config in the target's source file.
         // Inline config in doc comments takes precedence over Dioxus.toml.
-        let config = workspace
+        let mut config = workspace
             .load_dioxus_config(crate_package, Some(crate_target.src_path.as_std_path()))?
             .unwrap_or_default();
+        if workspace.manifest_dir.is_some() {
+            let dir = main_package
+                .manifest_path
+                .parent()
+                .context("Missing package directory")?;
+            config.resolve_bundle_paths(dir);
+        }
 
         // We usually use the simulator unless --device is passed *or* a device is detected by probing.
         // For now, though, since we don't have probing, it just defaults to false
@@ -738,7 +745,19 @@ impl BuildRequest {
         // This involves specifically two fields:
         // - The linker since we override it for Android and hotpatching
         // - RUSTFLAGS since we also override it for Android and hotpatching
-        let cargo_config = cargo_config2::Config::load().unwrap();
+        let cargo_config = match &workspace.manifest_dir {
+            Some(dir) => {
+                // cargo-config2 runs its cfg probe from dx's cwd. Point it at the
+                // toolchain's Cargo so it finds the matching rustc beside it.
+                let cargo = workspace
+                    .sysroot
+                    .join("bin")
+                    .join(format!("cargo{}", std::env::consts::EXE_SUFFIX));
+                let options = cargo_config2::ResolveOptions::default().cargo(cargo);
+                cargo_config2::Config::load_with_options(dir, options)
+            }
+            None => cargo_config2::Config::load(),
+        }?;
         let mut custom_linker = cargo_config.linker(triple.to_string()).ok().flatten();
         let mut rustflags = cargo_config2::Flags::default();
 
@@ -1650,7 +1669,12 @@ impl BuildRequest {
                 }
 
                 cmd.arg("rustc")
-                    .current_dir(self.crate_dir())
+                    .current_dir(
+                        self.workspace
+                            .manifest_dir
+                            .as_ref()
+                            .map_or_else(|| self.crate_dir(), |dir| dir.as_std_path().to_owned()),
+                    )
                     .arg("--message-format")
                     .arg("json-diagnostic-rendered-ansi")
                     .args(args)
@@ -1721,6 +1745,12 @@ impl BuildRequest {
             _ => {}
         };
         cargo_args.push(self.executable_name().to_string());
+
+        // Resolver 1 applies feature flags to the current manifest even with -p.
+        if self.workspace.manifest_dir.is_some() {
+            cargo_args.push("--manifest-path".to_string());
+            cargo_args.push(self.package().manifest_path.to_string());
+        }
 
         // Set offline/locked/frozen
         let lock_opts = crate::verbosity_or_default();
@@ -2270,6 +2300,7 @@ impl BuildRequest {
             );
 
             let mut child = tokio::process::Command::new("rustup")
+                .current_dir(self.workspace.command_dir())
                 .args(["target", "add"])
                 .arg(&triple)
                 .stdout(Stdio::piped())
@@ -2401,6 +2432,7 @@ impl BuildRequest {
         }
 
         let output = tokio::process::Command::new("cargo")
+            .current_dir(self.workspace.command_dir())
             .arg("+nightly")
             .arg("rustc")
             .arg("--unit-graph")
@@ -2737,6 +2769,15 @@ impl BuildRequest {
             .workspace_root()
             .as_std_path()
             .to_path_buf()
+    }
+
+    /// Preserve caller-relative config paths unless an explicit manifest selects a project.
+    pub(crate) fn config_dir(&self) -> PathBuf {
+        if self.workspace.manifest_dir.is_some() {
+            self.crate_dir()
+        } else {
+            PathBuf::from(".")
+        }
     }
 
     /// Get the directory of the crate

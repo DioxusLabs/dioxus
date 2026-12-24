@@ -111,6 +111,15 @@ impl TailwindCli {
         Self::new(Self::V3_TAG.to_string())
     }
 
+    fn prepare_output(manifest_dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
+        let path = manifest_dir.join(output.unwrap_or_else(|| "assets/tailwind.css".into()));
+        let parent = path
+            .parent()
+            .context("Missing tailwindcss output directory")?;
+        std::fs::create_dir_all(parent).context("failed to create tailwindcss output directory")?;
+        Ok(path)
+    }
+
     pub(crate) fn run(
         &self,
         manifest_dir: &Path,
@@ -121,13 +130,7 @@ impl TailwindCli {
         let binary_path = self.get_binary_path()?;
 
         let input_path = input_path.unwrap_or_else(|| manifest_dir.join("tailwind.css"));
-        let output_path =
-            output_path.unwrap_or_else(|| manifest_dir.join("assets").join("tailwind.css"));
-
-        if !output_path.exists() {
-            std::fs::create_dir_all(output_path.parent().unwrap())
-                .context("failed to create tailwindcss output directory")?;
-        }
+        let output_path = Self::prepare_output(manifest_dir, output_path)?;
 
         tracing::debug!("Spawning tailwindcss@{} with args: {:?}", self.version, {
             [
@@ -258,4 +261,13 @@ impl TailwindCli {
             self.downloaded_bin_name()?
         ))
     }
+}
+
+#[test]
+fn tailwind_creates_relative_output_directories_in_the_package() {
+    let temp = tempfile::tempdir().unwrap();
+    let output =
+        TailwindCli::prepare_output(temp.path(), Some("generated/styles.css".into())).unwrap();
+    assert_eq!(output, temp.path().join("generated/styles.css"));
+    assert!(temp.path().join("generated").is_dir());
 }

@@ -183,12 +183,12 @@ impl WasmBindgen {
     ///
     /// For local installations, this will check that the installed version matches the specified version.
     /// For managed installations, this will check that the version managed by `dx` is the specified version.
-    pub async fn verify_install(version: &str) -> anyhow::Result<()> {
+    pub async fn verify_install(version: &str, cargo_dir: &Path) -> anyhow::Result<()> {
         let settings = Self::new(version);
         if CliSettings::prefer_no_downloads() {
             settings.verify_local_install().await
         } else {
-            settings.verify_managed_install().await
+            settings.verify_managed_install(cargo_dir).await
         }
     }
 
@@ -200,7 +200,7 @@ impl WasmBindgen {
     /// 1. Direct GitHub release download.
     /// 2. `cargo binstall` if installed.
     /// 3. Compile from source with `cargo install`.
-    async fn install(&self) -> anyhow::Result<()> {
+    async fn install(&self, cargo_dir: &Path) -> anyhow::Result<()> {
         // Attempt installation from GitHub
         if let Err(e) = self.install_github().await {
             tracing::error!("Failed to install wasm-bindgen-cli@{}: {e}", self.version);
@@ -213,7 +213,7 @@ impl WasmBindgen {
         }
 
         // Attempt installation from binstall.
-        if let Err(e) = self.install_binstall().await {
+        if let Err(e) = self.install_binstall(cargo_dir).await {
             tracing::error!("Failed to install wasm-bindgen-cli@{}: {e}", self.version);
             tracing::info!(
                 "Failed to install prebuilt binary for wasm-bindgen-cli@{}. Compiling from source instead. This may take a while.",
@@ -228,7 +228,7 @@ impl WasmBindgen {
         }
 
         // Attempt installation from cargo.
-        self.install_cargo()
+        self.install_cargo(cargo_dir)
             .await
             .context("failed to install wasm-bindgen-cli from cargo")?;
 
@@ -283,7 +283,7 @@ impl WasmBindgen {
         Ok(())
     }
 
-    async fn install_binstall(&self) -> anyhow::Result<()> {
+    async fn install_binstall(&self, cargo_dir: &Path) -> anyhow::Result<()> {
         tracing::debug!(
             "Attempting to install wasm-bindgen-cli@{} from cargo-binstall",
             self.version
@@ -294,6 +294,7 @@ impl WasmBindgen {
 
         // Run install command
         Command::new("cargo")
+            .current_dir(cargo_dir)
             .args([
                 "binstall",
                 &package,
@@ -314,7 +315,7 @@ impl WasmBindgen {
         Ok(())
     }
 
-    async fn install_cargo(&self) -> anyhow::Result<()> {
+    async fn install_cargo(&self, cargo_dir: &Path) -> anyhow::Result<()> {
         tracing::debug!(
             "Attempting to install wasm-bindgen-cli@{} from cargo-install",
             self.version
@@ -324,6 +325,7 @@ impl WasmBindgen {
 
         // Run install command
         Command::new("cargo")
+            .current_dir(cargo_dir)
             .args([
                 "install",
                 &package,
@@ -378,7 +380,7 @@ impl WasmBindgen {
         Ok(())
     }
 
-    async fn verify_managed_install(&self) -> anyhow::Result<()> {
+    async fn verify_managed_install(&self, cargo_dir: &Path) -> anyhow::Result<()> {
         tracing::trace!(
             "Verifying wasm-bindgen-cli@{} is installed in the tool directory",
             self.version
@@ -388,7 +390,7 @@ impl WasmBindgen {
         let path = self.install_dir()?.join(binary_name);
 
         if !path.exists() {
-            self.install().await?;
+            self.install(cargo_dir).await?;
         }
 
         Ok(())
@@ -482,7 +484,7 @@ mod test {
         }
         let binary = WasmBindgen::new(VERSION);
         reset_test().await;
-        binary.install_cargo().await.unwrap();
+        binary.install_cargo(Path::new(".")).await.unwrap();
         test_verify_install().await;
         verify_installation(&binary).await;
     }
@@ -496,14 +498,16 @@ mod test {
         }
         let binary = WasmBindgen::new(VERSION);
         reset_test().await;
-        binary.install_binstall().await.unwrap();
+        binary.install_binstall(Path::new(".")).await.unwrap();
         test_verify_install().await;
         verify_installation(&binary).await;
     }
 
     /// Helper to test `verify_install` after an installation.
     async fn test_verify_install() {
-        WasmBindgen::verify_install(VERSION).await.unwrap();
+        WasmBindgen::verify_install(VERSION, Path::new("."))
+            .await
+            .unwrap();
     }
 
     /// Helper to test that the installed binary actually exists.
