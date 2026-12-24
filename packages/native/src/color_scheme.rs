@@ -1,7 +1,7 @@
 use blitz_shell::{BlitzShellEvent, BlitzShellProxy};
 use dioxus_signals::{ReadSignal, ReadableExt, Signal, WritableExt};
 use dioxus_vdom::{consume_context, use_hook};
-use winit::window::{Theme, WindowId};
+use winit_core::window::{Theme, WindowId};
 
 use crate::DioxusNativeEvent;
 

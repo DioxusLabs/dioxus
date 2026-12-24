@@ -1099,9 +1099,9 @@ dependencies = [
 
 [[package]]
 name = "blitz-dom"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ea79505496cf8419bf0e6709dbc7fc6a937d8740f432bb0f6f861e09cda4182"
+checksum = "a719aaa395e5aeaee64bab0203490092c027ae0e9e5f174dfde85743340383d0"
 dependencies = [
  "accesskit",
  "anyrender",
@@ -1128,7 +1128,7 @@ dependencies = [
  "percent-encoding",
  "png 0.18.1",
  "rayon",
- "selectors 0.43.0",
+ "selectors 0.44.0",
  "skrifa",
  "slotmap",
  "smallvec",
@@ -1148,9 +1148,9 @@ dependencies = [
 
 [[package]]
 name = "blitz-html"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87cd3cd98dcd00d8361dbd4880d216ac5a762e0f6fd1dbce1d037448984226ef"
+checksum = "7a406949bd30f788f3ef25405bbb7dbc893be5834836b3ed12c733eee11983c8"
 dependencies = [
  "blitz-dom",
  "blitz-traits",
@@ -1161,9 +1161,9 @@ dependencies = [
 
 [[package]]
 name = "blitz-net"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "049199b4e3fc5a86cb88b288405abe55832d353acdf5c999c5607774ce282875"
+checksum = "b18a02bc4e3aafcf3e544dbaaa2acf8152d3b8f259c58124cc1bf01911735f1c"
 dependencies = [
  "blitz-traits",
  "data-url",
@@ -1175,9 +1175,9 @@ dependencies = [
 
 [[package]]
 name = "blitz-paint"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e2899b9d1f52a9e96654b14b81a7ccef6cd8ba7a7d2b1e878ca1d8ca5bcb324"
+checksum = "e8f55c1c1f8e4cfcfa58e70d41a1ea25ac2e99134d49da1bb6c03147fed88298"
 dependencies = [
  "anyrender",
  "anyrender_svg",
@@ -1196,9 +1196,9 @@ dependencies = [
 
 [[package]]
 name = "blitz-shell"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b950cf9cf2d64c230657e5da565ddb33da9ddb864ae41e23ac8c25d5aceb999"
+checksum = "9c01bdbd266c29d49051d2215ef4baffcf09766a26386e044be71a00b015f27a"
 dependencies = [
  "accesskit",
  "accesskit_xplat",
@@ -1209,9 +1209,10 @@ dependencies = [
  "blitz-paint",
  "blitz-traits",
  "blitz-vibey-cdp-server",
- "data-url",
+ "dpi",
  "futures-util",
  "keyboard-types",
+ "raw-window-handle 0.6.2",
  "rfd",
  "tracing",
  "url",
@@ -1220,18 +1221,20 @@ dependencies = [
  "web-time",
  "webbrowser",
  "winit",
+ "winit-core",
 ]
 
 [[package]]
 name = "blitz-traits"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b07bc550cfc2fd2adfef0099f5b9d2e188337ae94b3ad0ef479d5e868020223c"
+checksum = "c6f6c80c760845d03515fbde47f6dd9454bee939900cd4df8da1955dfb5d70ea"
 dependencies = [
  "atomic_refcell",
  "bitflags 2.13.2",
  "bytes",
  "cursor-icon",
+ "data-url",
  "http",
  "keyboard-types",
  "serde",
@@ -1241,9 +1244,9 @@ dependencies = [
 
 [[package]]
 name = "blitz-vibey-cdp-server"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4de104cbb45738e61507abfc58abaf170d36c57f30ceef8d75aad0c6442d1db3"
+checksum = "aa7d7b2cee63c5c5da2450a9cc0c80f3aa59f7bfce37453ea809e56061642548"
 dependencies = [
  "blitz-chrome-devtools-frontend",
  "blitz-dom",
@@ -3114,6 +3117,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dioxus-check"
+version = "0.8.0-alpha.4"
+dependencies = [
+ "indoc",
+ "owo-colors",
+ "pretty_assertions",
+ "proc-macro2",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "dioxus-cli"
 version = "0.8.0-alpha.4"
 dependencies = [
@@ -3135,7 +3149,6 @@ dependencies = [
  "chrono",
  "clap",
  "clap_complete",
- "codemap",
  "console",
  "console-subscriber",
  "const-serialize",
@@ -3144,6 +3157,7 @@ dependencies = [
  "ctrlc",
  "depinfo",
  "dioxus-autofmt",
+ "dioxus-check",
  "dioxus-cli-config",
  "dioxus-cli-telemetry",
  "dioxus-component-manifest",
@@ -3156,6 +3170,8 @@ dependencies = [
  "dircpy",
  "dirs 6.0.0",
  "dunce",
+ "dx-asset-optimizer",
+ "dx-bundler",
  "dx-env",
  "dx-wire-format",
  "escargot",
@@ -3164,44 +3180,31 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "git2",
- "grass",
  "handlebars",
  "html_parser",
  "hyper",
  "hyper-rustls",
  "hyper-util",
- "icns",
  "ignore",
- "image",
- "imagequant",
  "include_dir",
- "indoc",
  "itertools 0.14.0",
  "krates",
- "lightningcss",
  "log",
  "manganis",
  "manganis-core",
- "md5",
  "mimalloc",
- "mozjpeg",
  "notify",
  "nucleo",
  "object",
  "open",
- "owo-colors",
  "path-absolutize",
  "pdb",
  "plist",
- "png 0.17.16",
- "pretty_assertions",
  "prettyplease",
- "proc-macro2",
  "ratatui",
  "rayon",
  "regex",
  "reqwest",
- "rpm",
  "rustls",
  "schemars",
  "self-replace",
@@ -3724,16 +3727,20 @@ dependencies = [
  "dioxus-stores",
  "dioxus-vdom",
  "dioxus-vdom-macro",
+ "dpi",
  "futures-util",
  "keyboard-types",
  "manganis",
  "peniko",
+ "raw-window-handle 0.6.2",
  "slotmap",
  "tokio",
  "tracing",
+ "url",
  "webbrowser",
  "wgpu_context",
  "winit",
+ "winit-core",
 ]
 
 [[package]]
@@ -4444,6 +4451,59 @@ name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
+name = "dx-asset-optimizer"
+version = "0.8.0-alpha.4"
+dependencies = [
+ "anyhow",
+ "codemap",
+ "grass",
+ "image",
+ "imagequant",
+ "lightningcss",
+ "manganis",
+ "manganis-core",
+ "mozjpeg",
+ "png 0.17.16",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "dx-bundler"
+version = "0.8.0-alpha.4"
+dependencies = [
+ "anyhow",
+ "ar",
+ "clap",
+ "flate2",
+ "handlebars",
+ "icns",
+ "image",
+ "md5",
+ "plist",
+ "png 0.17.16",
+ "reqwest",
+ "rpm",
+ "rustls",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha1 0.10.6",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+ "walkdir",
+ "webpki-roots",
+ "zip",
+]
 
 [[package]]
 name = "dx-env"
@@ -10392,9 +10452,9 @@ dependencies = [
 
 [[package]]
 name = "parley_web"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f7988dc6fd2a341f8821fd4beff3daeabb8851abf0a09f79e4a8b0a553e53e9"
+checksum = "879bb2a4c83120391190f50daf0a466a2ab4b3eaad99d82e6f62d0eb478d6bb4"
 dependencies = [
  "icu_casemap",
  "icu_locale_core",
@@ -12273,9 +12333,9 @@ dependencies = [
 
 [[package]]
 name = "selectors"
-version = "0.43.0"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "474a2075f58859e8482495e1a2ae9634754ee383ad09a3c4093b8d9a51910fa3"
+checksum = "d6845295259c08120cd6e56c8f4e1ac45b121c9ea348ab7d437dda0cd9917a4a"
 dependencies = [
  "bitflags 2.13.2",
  "cssparser 0.38.0",
@@ -12285,7 +12345,7 @@ dependencies = [
  "new_debug_unreachable",
  "precomputed-hash",
  "rustc-hash 2.1.2",
- "servo_arc 0.6.0",
+ "servo_arc 0.7.0",
  "smallvec",
  "to_shmem",
  "to_shmem_derive",
@@ -12572,9 +12632,9 @@ dependencies = [
 
 [[package]]
 name = "servo_arc"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f121f129345b5201873a0e253f630413d750b9d799613e2873fb768e592c2a7"
+checksum = "826e62d583cf9fb7bdd724d1ec07db694839b807a20cf343fe3a7fb9b1fdfe82"
 dependencies = [
  "serde",
  "stable_deref_trait",
@@ -13373,9 +13433,9 @@ dependencies = [
 
 [[package]]
 name = "stylo"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b42955722cdfe8a394830450cb4087403e9e2fa00ec6148f8de599d56499fb3"
+checksum = "202a9a53d71ee689f532dc79e7ebc969a0f33c22718943166c4b552597ba5c78"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -13405,9 +13465,9 @@ dependencies = [
  "rayon",
  "rayon-core",
  "rustc-hash 2.1.2",
- "selectors 0.43.0",
+ "selectors 0.44.0",
  "serde",
- "servo_arc 0.6.0",
+ "servo_arc 0.7.0",
  "siphasher",
  "smallbitvec",
  "smallvec",
@@ -13433,9 +13493,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_atoms"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6047262913f7130dc4d1b726a963afaed5b9514e2794bfff9db55ad41840d453"
+checksum = "e14167e6fe832cf1be1dc9408f577504b13641a1fe68d97954c19a6b10acc055"
 dependencies = [
  "string_cache 0.11.0",
  "string_cache_codegen 0.11.2",
@@ -13443,9 +13503,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_derive"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80c0ca0ba37e60107bd5142c189f4309f0d455cb6e2ac282cbf9a08189be5f48"
+checksum = "6ae03832a90a0f2586bdeb37bc4b0dc00b25f9d42a8c5f3c5cd876e87a02683c"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -13456,9 +13516,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_dom"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8457a72ed85995d37aa3ed39b81b8521e4136813367e71db547ef95f1830916"
+checksum = "6b6e9911337819ad0280ab3dec279da6285dbc0b93fe678cf8a62f9e49a789a7"
 dependencies = [
  "bitflags 2.13.2",
  "stylo_malloc_size_of",
@@ -13466,17 +13526,17 @@ dependencies = [
 
 [[package]]
 name = "stylo_malloc_size_of"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f78482ed9795b770ec8e6f87fa4e18f0eceb3a38017ac97733a486085a008c05"
+checksum = "f379452948dfeabd07c23da4fb0f662df382da630f32c7b264c6d15ffd05800c"
 dependencies = [
  "app_units",
  "cssparser 0.38.0",
  "euclid",
  "hashbrown 0.17.1",
  "parking_lot",
- "selectors 0.43.0",
- "servo_arc 0.6.0",
+ "selectors 0.44.0",
+ "servo_arc 0.7.0",
  "smallbitvec",
  "smallvec",
  "string_cache 0.11.0",
@@ -13486,18 +13546,18 @@ dependencies = [
 
 [[package]]
 name = "stylo_static_prefs"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1af656aa33c06c184349a32eea4899c21b173960ffc433ec93ede79e8855dcbd"
+checksum = "c949e988526a38fff0850aebd05c1c047a31a4d1c110ca823d992f7d548f21e0"
 dependencies = [
  "toml 1.1.2+spec-1.1.0",
 ]
 
 [[package]]
 name = "stylo_taffy"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5dd6b776d102f11412332558d977f16ee2fd212f5d1c98a597ffebb5e550f25d"
+checksum = "3a11104029f6e1182cfb942706e28f92a93c19e4883b90b38bf27ea6f8b28772"
 dependencies = [
  "bitflags 2.13.2",
  "stylo",
@@ -13507,18 +13567,18 @@ dependencies = [
 
 [[package]]
 name = "stylo_traits"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d68758231e2315e2327b515fae960360a7161b54c570066d381ab8b61d3556e4"
+checksum = "4c1d99cc428ef30c6fbd61f1136f2564d47a2c831b4aa956f9e91c006f6b53d7"
 dependencies = [
  "app_units",
  "bitflags 2.13.2",
  "cssparser 0.38.0",
  "euclid",
  "malloc_size_of_derive",
- "selectors 0.43.0",
+ "selectors 0.44.0",
  "serde",
- "servo_arc 0.6.0",
+ "servo_arc 0.7.0",
  "stylo_atoms",
  "stylo_malloc_size_of",
  "thin-vec",
@@ -13724,9 +13784,9 @@ dependencies = [
 
 [[package]]
 name = "taffy"
-version = "0.16.1"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
+checksum = "53d148f24fdaab91dc43a46c92c0f7e5723ed36d5a6b1f3c7bda93203420a574"
 dependencies = [
  "serde",
  "slotmap",
@@ -14156,13 +14216,13 @@ checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
 
 [[package]]
 name = "to_shmem"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c542ebb3b1d82d6567b3bc827a826d415c5c9565dec5bc985b9879bf2572567c"
+checksum = "58c8deb57caf806ffb69c10e99d99f594babf96942f6480aca04e625e6d9faef"
 dependencies = [
  "cssparser 0.38.0",
  "hashbrown 0.17.1",
- "servo_arc 0.6.0",
+ "servo_arc 0.7.0",
  "smallbitvec",
  "smallvec",
  "string_cache 0.11.0",

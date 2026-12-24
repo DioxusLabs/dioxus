@@ -2,7 +2,7 @@ use anyrender::CompositeAlphaMode;
 use blitz_dom::FontContext;
 use dioxus_vdom::LaunchConfig;
 use peniko::Color;
-use winit::window::WindowAttributes;
+use winit_core::window::WindowAttributes;
 
 use crate::KeyboardShortcut;
 
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn with_devtools_shortcuts_replaces_them() {
-        let f11 = KeyboardShortcut::new(Default::default(), winit::keyboard::KeyCode::F11);
+        let f11 = KeyboardShortcut::new(Default::default(), winit_core::keyboard::KeyCode::F11);
         assert_eq!(
             Config::new()
                 .with_devtools_shortcuts([f11])

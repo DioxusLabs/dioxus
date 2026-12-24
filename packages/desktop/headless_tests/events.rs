@@ -46,6 +46,7 @@ fn app() -> Element {
             test_focus_in_div {}
             test_focus_out_div {}
             test_form_input {}
+            test_input_serialization {}
             test_form_submit {}
             test_select_multiple_options {}
             test_unicode {}
@@ -552,6 +553,62 @@ fn test_form_input() -> Element {
     }
 }
 
+fn test_input_serialization() -> Element {
+    use_hook(|| utils::EXPECTED_EVENTS.with_mut(|x| *x += 1));
+    let mut values = use_signal(Vec::new);
+
+    rsx! {
+        form {
+            id: "input-serialization",
+            oninput: move |event| values.write().push(event.value()),
+            onmounted: move |_| async move {
+                let (invalid, formdata, validity): (usize, [usize; 2], [bool; 2]) = document::eval(
+                    r#"
+                    const form = document.getElementById("input-serialization");
+                    const [text, checkbox] = form.elements;
+                    let invalid = 0;
+                    let formdata = 0;
+                    form.addEventListener("invalid", () => invalid++, true);
+                    form.addEventListener("formdata", () => formdata++);
+
+                    // Inspect the serialized form validity before conversion to FormData in Rust.
+                    const interpreter = window.interpreter;
+                    const send = interpreter.sendSerializedEvent;
+                    const validity = [];
+                    interpreter.sendSerializedEvent = function (body) {
+                        if (body.name === "input") validity.push(body.data.valid);
+                        return send.call(this, body);
+                    };
+                    try {
+                        text.value = "a";
+                        text.dispatchEvent(new InputEvent("input", { bubbles: true, data: "a" }));
+                        const first = formdata;
+                        checkbox.checked = true;
+                        checkbox.dispatchEvent(new Event("input", { bubbles: true }));
+                        return [invalid, [first, formdata - first], validity];
+                    } finally {
+                        interpreter.sendSerializedEvent = send;
+                    }
+                    "#,
+                )
+                .join()
+                .await
+                .unwrap();
+                assert_eq!(invalid, 0);
+                // Constructing FormData still fires a spurious formdata event. Allow zero
+                // if we remove that side effect, but catch duplicate serialization today.
+                assert!(formdata.iter().all(|&count| count <= 1), "{formdata:?}");
+                assert_eq!(validity, [false, true]);
+                assert_eq!(&*values.peek(), &["a", "true"]);
+                RECEIVED_EVENTS.with_mut(|x| *x += 1);
+            },
+            // A named control can shadow the form's matches method.
+            input { name: "matches" }
+            input { r#type: "checkbox", name: "agree", required: true }
+        }
+    }
+}
+
 fn test_form_submit() -> Element {
     let mut values = use_signal(Vec::new);
 
@@ -560,8 +617,13 @@ fn test_form_submit() -> Element {
         r#"new Event("submit", { bubbles: true, cancelable: true, composed: true })"#,
         r#"element.submit();"#,
     );
+    utils::mock_event(
+        "form-submitter",
+        r#"new Event("reset", { bubbles: true, cancelable: true })"#,
+    );
 
     let set_values = move |ev: FormEvent| {
+        assert_eq!(ev.get_first("closest").unwrap(), "shadowed");
         values.set(ev.values());
         values.with_mut(|x| {
             assert_eq!(x.iter().find(|f| f.0 == "username").unwrap().1, "goodbye");
@@ -575,7 +637,8 @@ fn test_form_submit() -> Element {
     rsx! {
         div {
             h1 { "Form" }
-            form { id: "form-submitter", onsubmit: set_values,
+            form { id: "form-submitter", onsubmit: set_values, onreset: set_values,
+                input { r#type: "hidden", name: "closest", value: "shadowed" }
                 input {
                     r#type: "text",
                     name: "username",
