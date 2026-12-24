@@ -431,9 +431,16 @@ impl BuildRequest {
 
         // Load config from Dioxus.toml and/or inline config in the target's source file.
         // Inline config in doc comments takes precedence over Dioxus.toml.
-        let config = workspace
+        let mut config = workspace
             .load_dioxus_config(crate_package, Some(crate_target.src_path.as_std_path()))?
             .unwrap_or_default();
+        if workspace.manifest_dir.is_some() {
+            let dir = main_package
+                .manifest_path
+                .parent()
+                .context("Missing package directory")?;
+            config.resolve_bundle_paths(dir);
+        }
 
         // We usually use the simulator unless --device is passed *or* a device is detected by probing.
         // For now, though, since we don't have probing, it just defaults to false
