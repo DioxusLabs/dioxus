@@ -3206,6 +3206,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rustls",
+ "rustls-native-certs",
  "schemars",
  "self-replace",
  "self_update",
