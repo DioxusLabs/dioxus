@@ -11,12 +11,23 @@ fn initial_value_renders_as_value() {
 }
 
 #[test]
+fn initial_value_none_does_not_clear_the_default() {
+    let attrs = vec![Attribute::new("initial_value", None::<&str>, None, false)];
+    assert_eq!(
+        dioxus_ssr::render_element(rsx! {
+            input { initial_value: "seed", ..attrs }
+        }),
+        r#"<input value="seed"/>"#
+    );
+}
+
+#[test]
 fn initial_checked_renders_as_checked() {
     assert_eq!(
         dioxus_ssr::render_element(rsx! {
             input { r#type: "checkbox", initial_checked: true }
         }),
-        r#"<input type="checkbox" checked=true/>"#
+        r#"<input type="checkbox" checked="true"/>"#
     );
 }
 
@@ -26,7 +37,7 @@ fn initial_selected_renders_as_selected() {
         dioxus_ssr::render_element(rsx! {
             option { initial_selected: true }
         }),
-        r#"<option selected=true></option>"#
+        r#"<option selected="true"></option>"#
     );
 }
 
