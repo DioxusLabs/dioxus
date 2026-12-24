@@ -738,7 +738,10 @@ impl BuildRequest {
         // This involves specifically two fields:
         // - The linker since we override it for Android and hotpatching
         // - RUSTFLAGS since we also override it for Android and hotpatching
-        let cargo_config = cargo_config2::Config::load().unwrap();
+        let cargo_config = match &workspace.manifest_dir {
+            Some(dir) => cargo_config2::Config::load_with_cwd(dir),
+            None => cargo_config2::Config::load(),
+        }?;
         let mut custom_linker = cargo_config.linker(triple.to_string()).ok().flatten();
         let mut rustflags = cargo_config2::Flags::default();
 
@@ -1650,7 +1653,12 @@ impl BuildRequest {
                 }
 
                 cmd.arg("rustc")
-                    .current_dir(self.crate_dir())
+                    .current_dir(
+                        self.workspace
+                            .manifest_dir
+                            .as_ref()
+                            .map_or_else(|| self.crate_dir(), |dir| dir.as_std_path().to_owned()),
+                    )
                     .arg("--message-format")
                     .arg("json-diagnostic-rendered-ansi")
                     .args(args)
@@ -1721,6 +1729,12 @@ impl BuildRequest {
             _ => {}
         };
         cargo_args.push(self.executable_name().to_string());
+
+        // `dx print` also emits these arguments for use outside the workspace.
+        if let Some(dir) = &self.workspace.manifest_dir {
+            cargo_args.push("--manifest-path".to_string());
+            cargo_args.push(dir.join("Cargo.toml").into_string());
+        }
 
         // Set offline/locked/frozen
         let lock_opts = crate::verbosity_or_default();
@@ -2270,6 +2284,7 @@ impl BuildRequest {
             );
 
             let mut child = tokio::process::Command::new("rustup")
+                .current_dir(self.workspace.command_dir())
                 .args(["target", "add"])
                 .arg(&triple)
                 .stdout(Stdio::piped())
@@ -2401,6 +2416,7 @@ impl BuildRequest {
         }
 
         let output = tokio::process::Command::new("cargo")
+            .current_dir(self.workspace.command_dir())
             .arg("+nightly")
             .arg("rustc")
             .arg("--unit-graph")

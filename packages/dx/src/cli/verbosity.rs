@@ -19,7 +19,7 @@ pub struct Verbosity {
     #[clap(long, global = true, help_heading = "Logging Options")]
     pub(crate) log_to_file: Option<PathBuf>,
 
-    /// Path to the Cargo.toml to use instead of searching the current directory and its parents
+    /// Path to Cargo.toml for build, bundle, check, print, run, serve, or tools hotpatch
     #[clap(long, global = true, help_heading = "Manifest Options")]
     pub(crate) manifest_path: Option<PathBuf>,
 

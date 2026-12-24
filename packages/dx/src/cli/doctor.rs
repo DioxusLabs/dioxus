@@ -12,11 +12,12 @@ impl Doctor {
         let mut rustc_version = "not found".to_string();
         let mut rustc_sysroot = "not found".to_string();
         let mut rustlib = PathBuf::from(".");
-        if let Ok(r) = Workspace::get_rustc_sysroot().await {
+        let cwd = std::env::current_dir()?;
+        if let Ok(r) = Workspace::get_rustc_sysroot(&cwd).await {
             rustlib = PathBuf::from(r.as_str()).join("lib").join("rustlib");
             rustc_sysroot = r;
         }
-        if let Ok(r) = Workspace::get_rustc_version().await {
+        if let Ok(r) = Workspace::get_rustc_version(&cwd).await {
             rustc_version = r;
         }
 
