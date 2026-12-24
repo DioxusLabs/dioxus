@@ -26,6 +26,24 @@
 #![doc(html_favicon_url = "https://avatars.githubusercontent.com/u/79236386")]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+/// Set an app icon for a desktop bundle.
+///
+/// In your app's `Dioxus.toml`, set `icon` under `[bundle]`. Use paths relative to
+/// the app's crate directory. This example uses a PNG for Linux or macOS.
+///
+/// ```toml
+/// [bundle]
+/// icon = ["assets/icon.png"]
+/// ```
+///
+/// For a Windows executable, include an `.ico` file in the list.
+/// Run `dx bundle --platform desktop` to bundle the app.
+/// See the [bundle configuration reference](https://dioxuslabs.com/learn/0.7/guides/deploy/config/#bundling-config)
+/// for more options.
+#[cfg(doc)]
+#[doc(alias = "icon")]
+pub mod app_icon {}
+
 pub use dioxus_core::dioxus_vdom;
 #[doc(inline)]
 pub use dioxus_core::dioxus_vdom::{CapturedError, Ok, Result};
