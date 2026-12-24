@@ -56,7 +56,7 @@ impl BuildRequest {
                     "failed to detect wasm-bindgen version, unable to proceed"
                 ))?;
 
-        WasmBindgen::verify_install(&krate_bindgen_version).await?;
+        WasmBindgen::verify_install(&krate_bindgen_version, self.workspace.command_dir()).await?;
 
         // esbuild is used for JS asset processing
         let _esbuild_path = crate::esbuild::Esbuild::get_or_install().await?;

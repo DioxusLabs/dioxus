@@ -174,20 +174,14 @@ impl BuildRequest {
             pub background_modes: Vec<String>,
         }
 
-        // Attempt to use the user's manually specified
-        let _app = &self.config.application;
-        match bundle {
-            BundleFormat::MacOS => {
-                if let Some(macos_info_plist) = _app.macos_info_plist.as_deref() {
-                    return Ok(std::fs::read_to_string(macos_info_plist)?);
-                }
-            }
-            BundleFormat::Ios => {
-                if let Some(macos_info_plist) = _app.ios_info_plist.as_deref() {
-                    return Ok(std::fs::read_to_string(macos_info_plist)?);
-                }
-            }
-            _ => {}
+        let app = &self.config.application;
+        let plist = match bundle {
+            BundleFormat::MacOS => app.macos_info_plist.as_deref(),
+            BundleFormat::Ios => app.ios_info_plist.as_deref(),
+            _ => None,
+        };
+        if let Some(path) = plist {
+            return Ok(std::fs::read_to_string(self.config_dir().join(path))?);
         }
 
         // Get permission mapper from config

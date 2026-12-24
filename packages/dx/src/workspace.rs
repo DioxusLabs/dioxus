@@ -814,6 +814,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn custom_plist_is_read_from_the_selected_package() {
+        let temp = tempfile::tempdir().unwrap();
+        workspace(temp.path(), r#"default-members = ["alpha"]"#);
+        fs::write(
+            temp.path().join("alpha/Dioxus.toml"),
+            "[application]\nios_info_plist = \"custom.plist\"",
+        )
+        .unwrap();
+        fs::write(temp.path().join("alpha/custom.plist"), "alpha").unwrap();
+        let ws = load(temp.path(), Some("Cargo.toml".into())).await;
+        let args = crate::TargetArgs {
+            platform: crate::Platform::Server,
+            ..Default::default()
+        };
+        let request = crate::BuildRequest::new(&args, ws.into()).await.unwrap();
+        assert_eq!(
+            request
+                .info_plist_contents(crate::BundleFormat::Ios)
+                .unwrap(),
+            "alpha"
+        );
+    }
+
+    #[tokio::test]
     async fn virtual_workspace_without_defaults_requires_package() {
         let temp = tempfile::tempdir().unwrap();
         workspace(temp.path(), "");

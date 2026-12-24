@@ -2764,6 +2764,15 @@ impl BuildRequest {
             .to_path_buf()
     }
 
+    /// Preserve caller-relative config paths unless an explicit manifest selects a project.
+    pub(crate) fn config_dir(&self) -> PathBuf {
+        if self.workspace.manifest_dir.is_some() {
+            self.crate_dir()
+        } else {
+            PathBuf::from(".")
+        }
+    }
+
     /// Get the directory of the crate
     pub(crate) fn crate_dir(&self) -> PathBuf {
         self.package()
