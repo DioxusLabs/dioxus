@@ -23,6 +23,16 @@ pub fn process_file_to(
     if output_path.exists() && options.hash_suffix() {
         return Ok(());
     }
+    reprocess_file_to(options, source, output_path, esbuild_path)
+}
+
+/// Rebuild an asset even when hot reload reuses an existing hashed output path.
+pub fn reprocess_file_to(
+    options: &AssetOptions,
+    source: &Path,
+    output_path: &Path,
+    esbuild_path: Option<&Path>,
+) -> anyhow::Result<()> {
     if let Some(parent) = output_path.parent() {
         if !parent.exists() {
             std::fs::create_dir_all(parent).context("Failed to create directory")?;
@@ -32,14 +42,21 @@ pub fn process_file_to(
     // Processing can be slow. Write to a temporary file first and then rename it to the final output path. If everything
     // goes well. Without this, the user could quit in the middle of processing and the file will look complete to the
     // caching system even though it is empty.
-    let temp_path = output_path.with_file_name(format!(
-        "partial.{}",
-        output_path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-    ));
     let resolved_options = resolve_asset_options(source, options.variant());
+    // Never reuse children left by an interrupted folder build: their names aren't hashed.
+    let staging;
+    let temp_path = if matches!(resolved_options, ResolvedAssetType::Folder(_)) {
+        staging = tempfile::tempdir_in(output_path.parent().unwrap_or(Path::new(".")))?;
+        staging.path().join("folder")
+    } else {
+        output_path.with_file_name(format!(
+            "partial.{}",
+            output_path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        ))
+    };
 
     match &resolved_options {
         ResolvedAssetType::Css(options) => {
@@ -92,6 +109,41 @@ pub fn process_file_to(
         .with_context(|| format!("Failed to rename output file to: {}", output_path.display()))?;
 
     Ok(())
+}
+
+#[test]
+fn deleting_an_explicit_folder_does_not_empty_the_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("icons");
+    let output = dir.path().join("bundle/icons");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("logo.txt"), "original").unwrap();
+    let options = AssetOptions::folder().into_asset_options();
+    process_file_to(&options, &source, &output, None).unwrap();
+    std::fs::remove_dir_all(&source).unwrap();
+    assert!(reprocess_file_to(&options, &source, &output, None).is_err());
+    assert_eq!(std::fs::read(output.join("logo.txt")).unwrap(), b"original");
+}
+
+#[test]
+fn hot_reload_replaces_a_hashed_folder_at_its_original_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("icons");
+    let output = dir.path().join("icons-dxh123");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("old.txt"), "old").unwrap();
+    let options = AssetOptions::builder().into_asset_options();
+    process_file_to(&options, &source, &output, None).unwrap();
+    std::fs::remove_file(source.join("old.txt")).unwrap();
+    // A failed prior attempt created a directory where this version needs a file.
+    std::fs::create_dir_all(dir.path().join("partial.icons-dxh123/new.txt")).unwrap();
+    std::fs::write(source.join("new.txt"), "new").unwrap();
+    reprocess_file_to(&options, &source, &output, None).unwrap();
+    assert!(!output.join("old.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(output.join("new.txt")).unwrap(),
+        "new"
+    );
 }
 
 pub(crate) enum ResolvedAssetType {

@@ -48,6 +48,12 @@ fn hash_file(options: &AssetOptions, source: &Path) -> anyhow::Result<AssetHash>
     // Create a hasher
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     options.hash(&mut hash);
+    // Distinct sandbox links with identical initial contents can diverge during hot reload.
+    if source.is_relative() && options.hash_suffix() {
+        source.hash(&mut hash);
+        // A link can also change kind without changing its name or options.
+        std::fs::metadata(source)?.is_dir().hash(&mut hash);
+    }
 
     // Hash the version of the CLI
     hash.write(env!("CARGO_PKG_VERSION").as_bytes());
@@ -91,7 +97,24 @@ pub(crate) fn hash_file_with_options(
             hash_file_contents(source, hasher)?;
         }
 
-        // Or the folder contents recursively
+        // A sandbox link keeps its name when retargeted. Include the tree layout and
+        // boundaries, independent of the host filesystem's directory iteration order.
+        ResolvedAssetType::Folder(_) if source.is_relative() => {
+            let mut entries = std::fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
+            entries.sort_by_cached_key(|entry| entry.file_name());
+            entries.len().hash(hasher);
+            let child_options = AssetOptions::builder()
+                .with_hash_suffix(false)
+                .into_asset_options();
+            for entry in entries {
+                let path = entry.path();
+                entry.file_name().hash(hasher);
+                std::fs::metadata(&path)?.is_dir().hash(hasher);
+                hasher.write(hash_file(&child_options, &path)?.bytes());
+            }
+        }
+
+        // Keep existing absolute-path hashes unchanged.
         ResolvedAssetType::Folder(_) => {
             for file in std::fs::read_dir(source)?.flatten() {
                 let path = file.path();
@@ -191,6 +214,62 @@ pub fn add_hash_to_asset(asset: &mut BundledAsset) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_folder_and_file_at_the_same_path_have_distinct_outputs() {
+        let cwd = std::env::current_dir().unwrap();
+        let dir = tempfile::tempdir_in(&cwd).unwrap();
+        let path = dir.path().strip_prefix(&cwd).unwrap().join("asset");
+        let options = AssetOptions::builder().into_asset_options();
+        std::fs::write(&path, 0usize.to_ne_bytes()).unwrap();
+        let file = hash_file(&options, &path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let folder = hash_file(&options, &path).unwrap();
+        assert_ne!(file.bytes(), folder.bytes());
+    }
+
+    #[test]
+    fn equal_sandbox_assets_have_independent_reload_destinations() {
+        let cwd = std::env::current_dir().unwrap();
+        let dir = tempfile::tempdir_in(&cwd).unwrap();
+        let root = dir.path().strip_prefix(&cwd).unwrap();
+        let assets = ["a", "b"].map(|name| {
+            let folder = root.join(name);
+            std::fs::create_dir(&folder).unwrap();
+            let path = folder.join("logo.svg");
+            std::fs::write(&path, "<svg/>").unwrap();
+            let mut asset = manganis::macro_helpers::create_bundled_asset(
+                path.to_str().unwrap(),
+                AssetOptions::builder().into_asset_options(),
+            );
+            add_hash_to_asset(&mut asset);
+            asset
+        });
+        assert_ne!(assets[0].bundled_path(), assets[1].bundled_path());
+    }
+
+    #[test]
+    fn sandbox_folder_hash_includes_nested_names_and_not_creation_order() {
+        let cwd = std::env::current_dir().unwrap();
+        let dir = tempfile::tempdir_in(&cwd).unwrap();
+        let root = dir.path().strip_prefix(&cwd).unwrap();
+        let folder = root.join("icons");
+        let hash = |children: [&str; 2]| {
+            std::fs::create_dir_all(folder.join("small")).unwrap();
+            for child in children {
+                std::fs::write(folder.join("small").join(child), "same bytes").unwrap();
+            }
+            let hash = hash_file(&AssetOptions::builder().into_asset_options(), &folder).unwrap();
+            std::fs::remove_dir_all(&folder).unwrap();
+            hash
+        };
+        let first = hash(["old.txt", "shared.txt"]);
+        let renamed = hash(["new.txt", "shared.txt"]);
+        let reordered = hash(["shared.txt", "old.txt"]);
+        assert_ne!(first.bytes(), renamed.bytes());
+        assert_eq!(first.bytes(), reordered.bytes());
+    }
 
     #[test]
     fn css_module_hash_depends_on_source_path() {

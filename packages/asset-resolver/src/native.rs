@@ -252,6 +252,33 @@ pub fn get_mime_from_ext(ext: Option<&str>) -> &'static str {
     }
 }
 
+// A pushed folder replaces the APK's entire asset tree, including deleted children.
+#[cfg(any(test, all(target_os = "android", debug_assertions)))]
+fn android_session_override(cache: &Path, path: &Path) -> Option<PathBuf> {
+    let mut components = path.components();
+    let std::path::Component::Normal(asset) = components.next()? else {
+        return None;
+    };
+    if !components.all(|part| matches!(part, std::path::Component::Normal(_))) {
+        return None;
+    }
+    cache.join(asset).exists().then(|| cache.join(path))
+}
+
+#[test]
+fn android_reloaded_folder_shadows_removed_apk_children() {
+    let cache = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let missing = Path::new("assets/deleted.svg");
+    assert_eq!(
+        android_session_override(cache, missing),
+        Some(cache.join(missing))
+    );
+    assert_eq!(
+        android_session_override(cache, Path::new("apk-only/icon.svg")),
+        None
+    );
+}
+
 #[cfg(target_os = "android")]
 pub(crate) fn to_java_load_asset(filepath: &str) -> Option<Vec<u8>> {
     let normalized = filepath
@@ -260,11 +287,10 @@ pub(crate) fn to_java_load_asset(filepath: &str) -> Option<Vec<u8>> {
 
     // in debug mode, the asset might be under `/data/local/tmp/dx/` - attempt to read it from there if it exists
     #[cfg(debug_assertions)]
+    if let Some(path) =
+        android_session_override(&dx_env::android_session_cache_dir(), Path::new(normalized))
     {
-        let path = dx_env::android_session_cache_dir().join(normalized);
-        if path.exists() {
-            return std::fs::read(path).ok();
-        }
+        return std::fs::read(path).ok();
     }
 
     use std::ptr::NonNull;

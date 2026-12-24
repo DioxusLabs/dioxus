@@ -12,7 +12,7 @@ mod image;
 mod js;
 mod json;
 
-pub use file::process_file_to;
+pub use file::{process_file_to, reprocess_file_to};
 pub use hash::add_hash_to_asset;
 pub use js::js_is_module;
 

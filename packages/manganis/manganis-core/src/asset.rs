@@ -9,7 +9,7 @@ use std::{fmt::Debug, hash::Hash, path::PathBuf};
 /// to use.
 #[derive(Debug, Eq, Clone, Copy, SerializeConst, serde::Serialize, serde::Deserialize)]
 pub struct BundledAsset {
-    /// The absolute path of the asset
+    /// The recorded source path (absolute by default)
     absolute_source_path: ConstStr,
 
     /// The bundled path of the asset
@@ -75,7 +75,8 @@ impl BundledAsset {
         self.bundled_path.as_str()
     }
 
-    /// Get the absolute path of the asset source. This path will not be available when the asset is bundled
+    /// Get the source path, absolute by default or relative to `MANGANIS_ASSET_ROOT`
+    /// when compiled with that setting. The source may not be available after bundling.
     pub fn absolute_source_path(&self) -> &str {
         self.absolute_source_path.as_str()
     }
@@ -152,14 +153,16 @@ impl Asset {
         deserialize_const!(BundledAsset, bytes.as_slice()).expect("Failed to deserialize asset. Make sure you built with the matching version of the Dioxus CLI").1
     }
 
-    /// Return a canonicalized path to the asset
-    ///
-    /// Attempts to resolve it against an `assets` folder in the current directory.
-    /// If that doesn't exist, it will resolve against the cargo manifest dir
+    /// Return the bundled path, or the absolute source path for an unbundled app.
+    /// Run unbundled apps from `MANGANIS_ASSET_ROOT` when using root-relative assets.
     pub fn resolve(&self) -> PathBuf {
-        // If the asset is relative, we resolve the asset at the current directory
         if !dx_env::is_bundled_app() {
-            return PathBuf::from(self.bundled().absolute_source_path.as_str());
+            // Native renderers need absolute URLs, but the build root must not be embedded.
+            let source = PathBuf::from(self.bundled().absolute_source_path());
+            if source.is_relative() {
+                return std::path::absolute(&source).unwrap_or(source);
+            }
+            return source;
         }
 
         let bundle_root = {

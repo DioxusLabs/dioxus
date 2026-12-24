@@ -193,7 +193,7 @@
 //! ## Extra links
 //! - xbuild: <https://github.com/rust-mobile/xbuild/blob/master/xbuild/src/command/build.rs>
 
-use super::{HotpatchModuleCache, android_host::ActiveAndroidHosts};
+use super::{HotpatchModuleCache, android_host::ActiveAndroidHosts, asset_cache::AssetCache};
 use crate::WorkspaceRustcArgs;
 use crate::{
     AndroidTools, BuildContext, BuildId, BundleFormat, DX_RUSTC_WRAPPER_ENV_VAR, DioxusConfig,
@@ -204,7 +204,7 @@ use cargo_metadata::diagnostic::Diagnostic;
 use cargo_toml::{DebugSetting, Profile, Profiles, StripSetting};
 use depinfo::RustcDepInfo;
 use dioxus_cli_config::APP_TITLE_ENV;
-use dx_asset_optimizer::{AppManifest, process_file_to};
+use dx_asset_optimizer::AppManifest;
 use dx_env::{ASSET_ROOT_ENV, PRODUCT_NAME_ENV, legacy_env_name};
 use krates::{NodeId, cm::TargetKind};
 use manganis::BundledAsset;
@@ -1533,6 +1533,7 @@ impl BuildRequest {
         let progress = ctx.clone();
         let ws_dir = self.workspace_dir();
         let esbuild_path = crate::esbuild::Esbuild::path_if_installed();
+        let cache = AssetCache::new(&self.platform_dir());
 
         // Optimizing assets is expensive and blocking, so we do it in a tokio spawn blocking task
         tokio::task::spawn_blocking(move || {
@@ -1545,7 +1546,7 @@ impl BuildRequest {
                         "Starting asset copy {processing}/{asset_count} from {from_:?}"
                     );
 
-                    let res = process_file_to(options, from, to, esbuild_path.as_deref());
+                    let res = cache.process(options, from, to, esbuild_path.as_deref());
                     if let Err(err) = res.as_ref() {
                         tracing::error!("Failed to copy asset {from:?}: {err}");
                     }
