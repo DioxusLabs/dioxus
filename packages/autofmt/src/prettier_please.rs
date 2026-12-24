@@ -93,6 +93,26 @@ pub fn unparse_expr(expr: &Expr, src: &str, cfg: &IndentOptions) -> String {
     // now unparsed with the modified expression
     let mut unparsed = unparse_inner(&modified_expr);
 
+    // Translate prettyplease's four-space indents before inserting RSX, which
+    // already uses the requested style. Leave multiline literals alone.
+    if cfg.indent_str() != "    "
+        && unparsed.contains("\n    ")
+        && !quote::quote!(#modified_expr).to_string().contains('\n')
+    {
+        let mut output = String::with_capacity(unparsed.len());
+        for (i, mut line) in unparsed.lines().enumerate() {
+            if i != 0 {
+                output.push('\n');
+            }
+            while let Some(rest) = line.strip_prefix("    ") {
+                output.push_str(cfg.indent_str());
+                line = rest;
+            }
+            output.push_str(line);
+        }
+        unparsed = output;
+    }
+
     // now we can replace the macros with the formatted blocks
     for fmted in replacer.formatted_stack.drain(..) {
         let is_multiline = fmted.ends_with('}') || fmted.contains('\n');
