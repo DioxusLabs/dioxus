@@ -52,7 +52,9 @@ impl Parse for HotLiteral {
             Lit::Int(a) => HotLiteral::Int(a),
             Lit::Bool(a) => HotLiteral::Bool(a),
             Lit::Float(a) => HotLiteral::Float(a),
-            Lit::Str(a) => HotLiteral::Fmted(IfmtInput::new_litstr(a)?.into()),
+            Lit::Str(a) => {
+                HotLiteral::Fmted(HotReloadFormattedSegment::new(IfmtInput::new_litstr(a)?))
+            }
             _ => {
                 return Err(syn::Error::new(
                     raw.span(),
@@ -98,7 +100,7 @@ impl HotLiteral {
     }
 
     pub fn from_raw_text(text: &str) -> Self {
-        HotLiteral::Fmted(HotReloadFormattedSegment::from(IfmtInput {
+        HotLiteral::Fmted(HotReloadFormattedSegment::new(IfmtInput {
             source: LitStr::new(text, Span::call_site()),
             segments: vec![],
         }))
@@ -139,7 +141,15 @@ impl Deref for HotReloadFormattedSegment {
 }
 
 impl From<IfmtInput> for HotReloadFormattedSegment {
-    fn from(input: IfmtInput) -> Self {
+    fn from(mut input: IfmtInput) -> Self {
+        input.sync_source();
+        Self::new(input)
+    }
+}
+
+impl HotReloadFormattedSegment {
+    // Internal constructors already own the source. Avoid parsing it twice.
+    pub(crate) fn new(input: IfmtInput) -> Self {
         Self {
             formatted_input: input,
         }
@@ -149,7 +159,7 @@ impl From<IfmtInput> for HotReloadFormattedSegment {
 impl Parse for HotReloadFormattedSegment {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let ifmt: IfmtInput = input.parse()?;
-        Ok(Self::from(ifmt))
+        Ok(Self::new(ifmt))
     }
 }
 

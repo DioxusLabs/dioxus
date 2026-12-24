@@ -198,7 +198,7 @@ impl Element {
                 );
             }
 
-            let out_lit = HotLiteral::Fmted(out.into());
+            let out_lit = HotLiteral::Fmted(HotReloadFormattedSegment::new(out));
 
             self.merged_attributes.push(Attribute {
                 name: attr.name.clone(),
