@@ -159,6 +159,11 @@ clap_complete = { version = "4.5.65", features = ["unstable-dynamic"] }
 git2 = { version = "0.21.0", features = ["vendored-libgit2", "vendored-openssl"] }
 mimalloc = "0.1.48"
 
+# Compile OpenSSL in on macOS too, so dx runs without Homebrew's openssl@4.
+# It comes only through git2's https and ssh features (#6161).
+[target.'cfg(target_os = "macos")'.dependencies]
+git2 = { version = "0.21.0", features = ["vendored-openssl"] }
+
 [features]
 default = []
 tokio-console = ["dep:console-subscriber", "tokio/tracing"]
