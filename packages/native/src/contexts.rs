@@ -1,6 +1,6 @@
 use blitz_shell::{BlitzShellEvent, BlitzShellProxy};
 use dioxus_document::{Document, NoOpDocument};
-use winit::window::WindowId;
+use winit_core::window::WindowId;
 
 use crate::DioxusNativeEvent;
 

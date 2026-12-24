@@ -6,3 +6,6 @@ publish = false
 
 [dependencies]
 dioxus = { workspace = true, features = ["desktop"] }
+
+[lints]
+workspace = true

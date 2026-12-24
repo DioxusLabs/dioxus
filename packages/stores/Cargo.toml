@@ -10,13 +10,14 @@ license = "MIT OR Apache-2.0"
 description = "Server function macros for Dioxus"
 
 [dependencies]
-dioxus-core = { workspace = true }
+dioxus-vdom = { workspace = true }
 dioxus-signals = { workspace = true }
 dioxus-stores-macro = { workspace = true, optional = true }
 generational-box.workspace = true
 
 [dev-dependencies]
-dioxus = { workspace = true }
+dioxus = { path = "../dioxus" }
+dioxus-core = { path = "../core" }
 trybuild = { workspace = true }
 dioxus-stores-visibility-helper = { path = "tests/visibility-helper" }
 
@@ -27,3 +28,6 @@ large-path = []
 
 [package.metadata.docs.rs]
 cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
+
+[lints]
+workspace = true

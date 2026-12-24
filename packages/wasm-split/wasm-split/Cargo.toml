@@ -7,9 +7,12 @@ description = "A tool for splitting up large WASM binaries into smaller chunks"
 repository = "https://github.com/DioxusLabs/dioxus/"
 license = "MIT OR Apache-2.0"
 keywords = ["wasm", "cli", "split", "dioxus"]
-rust-version = "1.85.0"
+rust-version = "1.96.1"
 
 
 [dependencies]
 async-once-cell = { workspace = true, features = ["std"] }
 wasm-split-macro = { workspace = true }
+
+[lints]
+workspace = true

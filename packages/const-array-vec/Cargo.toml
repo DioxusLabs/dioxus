@@ -1,0 +1,16 @@
+[package]
+name = "const-array-vec"
+version = { workspace = true }
+authors = ["Evan Almloff"]
+edition = "2024"
+description = "A fixed-capacity Vec usable in const contexts"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/dioxuslabs/dioxus"
+homepage = "https://dioxuslabs.com"
+keywords = ["const", "vec"]
+rust-version = "1.96.1"
+
+[dependencies]
+
+[lints]
+workspace = true

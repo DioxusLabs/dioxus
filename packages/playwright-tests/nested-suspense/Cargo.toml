@@ -24,3 +24,6 @@ path = "src/ssg.rs"
 [[bin]]
 name = "nested-suspense"
 path = "src/main.rs"
+
+[lints]
+workspace = true

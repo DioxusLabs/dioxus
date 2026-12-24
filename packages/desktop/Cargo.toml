@@ -8,11 +8,11 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/DioxusLabs/dioxus/"
 homepage = "https://dioxuslabs.com/learn/0.7/getting_started"
 keywords = ["dom", "ui", "gui", "react"]
-rust-version = "1.85.0"
+rust-version = "1.96.1"
 
 [dependencies]
-dioxus-core = { workspace = true, features = ["serialize"] }
-dioxus-core-macro = { workspace = true }
+dioxus-vdom = { workspace = true, features = ["serialize"] }
+dioxus-vdom-macro = { workspace = true }
 dioxus-html = { workspace = true, features = ["serialize"] }
 dioxus-document = { workspace = true }
 dioxus-signals = { workspace = true, optional = true }
@@ -118,11 +118,11 @@ targets = [
 ]
 
 [dev-dependencies]
-dioxus = { workspace = true, features = ["desktop"] }
+dioxus = { path = "../dioxus", features = ["desktop"] }
 exitcode = "1.1.2"
 reqwest = { workspace = true, features = ["json"] }
 http-range = { version = "0.1.5" }
-dioxus-ssr = { workspace = true, default-features = false }
+dioxus-ssr = { path = "../ssr", default-features = false }
 separator = "0.4.1"
 
 # These tests need to be run on the main thread, so they cannot use rust's test harness.
@@ -150,3 +150,6 @@ harness = false
 name = "check_multiwindow"
 path = "headless_tests/multiwindow.rs"
 harness = false
+
+[lints]
+workspace = true

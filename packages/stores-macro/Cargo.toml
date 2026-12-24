@@ -16,11 +16,14 @@ syn = { workspace = true, features = ["full", "extra-traits"] }
 convert_case = { workspace = true }
 
 [dev-dependencies]
-dioxus = { workspace = true }
-dioxus-stores = { workspace = true }
+dioxus = { path = "../dioxus" }
+dioxus-stores = { path = "../stores" }
 
 [lib]
 proc-macro = true
 
 [package.metadata.docs.rs]
 cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
+
+[lints]
+workspace = true

@@ -17,3 +17,5 @@ default = []
 server = ["axum", "dioxus/server"]
 web = ["dioxus/web"]
 
+[lints]
+workspace = true

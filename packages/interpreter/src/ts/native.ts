@@ -252,6 +252,45 @@ export class NativeInterpreter extends JSChannel_ {
     }
   }
 
+  setPointerCapture(id: NodeId, pointerId: number): boolean {
+    const node = this.nodes[id];
+    if (!(node instanceof Element)) {
+      return false;
+    }
+    try {
+      node.setPointerCapture(pointerId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  releasePointerCapture(id: NodeId, pointerId: number): boolean {
+    const node = this.nodes[id];
+    if (!(node instanceof Element)) {
+      return false;
+    }
+    try {
+      node.releasePointerCapture(pointerId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async awaitAllAnimations(id: NodeId): Promise<boolean> {
+    const node = this.nodes[id];
+    if (!(node instanceof Element)) {
+      return false;
+    }
+    if (typeof node.getAnimations === "function") {
+      await Promise.allSettled(
+        node.getAnimations().map((animation) => animation.finished)
+      );
+    }
+    return true;
+  }
+
   // Windows drag-n-drop fix code. Called by wry drag-n-drop handler over the event loop.
   handleWindowsDragDrop() {
     // @ts-ignore
@@ -390,7 +429,7 @@ export class NativeInterpreter extends JSChannel_ {
     }
 
     // If the target is an anchor tag, we want to intercept the click too, to prevent the browser from navigating
-    let a_element = target.closest("a");
+    const a_element = Element.prototype.closest.call(target, "a");
     if (a_element) {
       event.preventDefault();
 

@@ -11,8 +11,11 @@ keywords = ["dom", "ui", "gui", "react"]
 
 
 [dependencies]
-dioxus-core = { workspace = true }
+dioxus-vdom = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-dioxus = { workspace = true, features = ["router"] }
+dioxus = { path = "../dioxus", features = ["router"] }
+
+[lints]
+workspace = true

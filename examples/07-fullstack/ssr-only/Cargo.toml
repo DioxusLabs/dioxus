@@ -10,3 +10,6 @@ dioxus = { workspace = true, features = ["fullstack", "router"] }
 [features]
 default = ["server"]
 server = ["dioxus/server"]
+
+[lints]
+workspace = true

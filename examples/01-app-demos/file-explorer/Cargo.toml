@@ -14,3 +14,6 @@ open = { workspace = true }
 default = ["desktop"]
 desktop = ["dioxus/desktop"]
 native = ["dioxus/native"]
+
+[lints]
+workspace = true

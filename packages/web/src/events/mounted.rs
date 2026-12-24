@@ -1,5 +1,7 @@
+use std::{future::Future, pin::Pin};
+
 use dioxus_html::{
-    MountedData,
+    MountedData, MountedError, MountedResult, PointerId,
     geometry::euclid::{Point2D, Size2D},
 };
 use wasm_bindgen::JsCast;
@@ -142,6 +144,52 @@ impl dioxus_html::RenderedElementBacking for Synthetic<web_sys::Element> {
             });
         Box::pin(async { result })
     }
+
+    fn set_pointer_capture(
+        &self,
+        pointer_id: PointerId,
+    ) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        let result = self
+            .event
+            .set_pointer_capture(pointer_id.raw())
+            .map_err(|err| MountedError::OperationFailed(format!("{err:?}").into()));
+        Box::pin(async { result })
+    }
+
+    fn release_pointer_capture(
+        &self,
+        pointer_id: PointerId,
+    ) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        let result = self
+            .event
+            .release_pointer_capture(pointer_id.raw())
+            .map_err(|err| MountedError::OperationFailed(format!("{err:?}").into()));
+        Box::pin(async { result })
+    }
+
+    fn await_all_animations(&self) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        let fut = wasm_bindgen_futures::JsFuture::from(await_all_animations(&self.event));
+        Box::pin(async move {
+            fut.await
+                .map(|_| ())
+                .map_err(|err| MountedError::OperationFailed(format!("{err:?}").into()))
+        })
+    }
+}
+
+// Element::get_animations is still behind web_sys_unstable_apis in web-sys, so bind it directly.
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function await_all_animations(element) {
+    if (typeof element.getAnimations !== "function") {
+        return Promise.resolve();
+    }
+    return Promise.allSettled(
+        element.getAnimations().map((animation) => animation.finished)
+    ).then(() => {});
+}
+"#)]
+extern "C" {
+    fn await_all_animations(element: &web_sys::Element) -> js_sys::Promise;
 }
 
 impl WebEventExt for MountedData {
