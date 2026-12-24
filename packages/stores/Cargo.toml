@@ -20,6 +20,8 @@ dioxus = { path = "../dioxus" }
 dioxus-core = { path = "../core" }
 trybuild = { workspace = true }
 dioxus-stores-visibility-helper = { path = "tests/visibility-helper" }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, default-features = true }
 
 [features]
 default = ["macro"]
