@@ -14,7 +14,6 @@ pub fn process_folder(
     std::fs::create_dir_all(output_folder)?;
 
     // Then optimize children
-    // A failed read during hot reload must not replace a good bundle with an empty tree.
     let files = std::fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
 
     files.par_iter().try_for_each(|file| {

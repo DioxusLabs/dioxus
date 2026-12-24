@@ -115,7 +115,6 @@ pub(crate) struct AppBuilder {
     pub profile_spans: Vec<BuildPhaseProfile>,
 }
 
-// Several sandbox paths can refer to the same watched file.
 #[derive(Default)]
 struct AssetAliases {
     targets: HashMap<PathBuf, Vec<AssetSource>>,
@@ -133,12 +132,29 @@ impl AssetSource {
             path,
         }
     }
+
+    fn matches_target(&self, source: &Path, link_parent: Option<&Path>) -> bool {
+        self.target.as_ref().is_some_and(|target| {
+            source.starts_with(target)
+                || link_parent.is_some_and(|parent| parent.starts_with(target))
+        })
+    }
+
+    fn was_retargeted(&self, root: Option<&Path>, event: &Path) -> bool {
+        // An intermediate link in a chain can change without an event at the recorded path.
+        let plain = root.is_some_and(|root| {
+            self.target
+                .as_ref()
+                .and_then(|target| target.strip_prefix(root).ok())
+                == Some(self.path.as_path())
+        });
+        (!plain || self.path.starts_with(event))
+            && dunce::canonicalize(&self.path).ok() != self.target
+    }
 }
 
 impl AssetAliases {
     fn event_source(event: &Path) -> Option<PathBuf> {
-        // A removed subtree no longer canonicalizes, but its watch path may contain
-        // symlinks or `..`. Resolve the surviving prefix before matching folder assets.
         event.ancestors().find_map(|ancestor| {
             let base = dunce::canonicalize(ancestor).ok()?;
             let rest = event.strip_prefix(ancestor).ok()?;
@@ -153,14 +169,12 @@ impl AssetAliases {
     fn sources(recorded: &Path) -> Vec<AssetSource> {
         let mut paths = vec![AssetSource::new(recorded.to_owned())];
         if recorded.is_dir() {
-            // Plain children are covered by their parent. Only links can leave the tree.
             for entry in walkdir::WalkDir::new(recorded)
                 .min_depth(1)
                 .follow_links(true)
             {
                 let path = match entry {
                     Ok(entry) if entry.path_is_symlink() => entry.into_path(),
-                    // A dangling link can become valid again when its target is recreated.
                     Err(err) => {
                         let Some(path) = err.path().filter(|path| path.is_symlink()) else {
                             continue;
@@ -191,8 +205,6 @@ impl AssetAliases {
             .as_ref()
             .and_then(|root| event.strip_prefix(root).ok())
             .unwrap_or(event);
-        // A newly created child link isn't indexed yet and its target can be outside
-        // the watched folder. Match the directory containing the link itself as well.
         let link_parent = if root.is_some() && event.is_symlink() {
             event.parent().and_then(Self::event_source)
         } else {
@@ -201,25 +213,10 @@ impl AssetAliases {
         self.targets
             .iter_mut()
             .filter_map(move |(recorded, targets)| {
-                // An intermediate link in a chain can change without an event at the recorded
-                // path. Recheck linked assets, but skip filesystem work for unrelated plain files.
-                let affected = targets.iter().any(|AssetSource { path, target }| {
-                    if relative.starts_with(path)
-                        || target.as_ref().is_some_and(|t| {
-                            source.starts_with(t)
-                                || link_parent
-                                    .as_ref()
-                                    .is_some_and(|parent| parent.starts_with(t))
-                        })
-                    {
-                        return true;
-                    }
-                    let plain = root.as_ref().is_some_and(|root| {
-                        target.as_ref().and_then(|t| t.strip_prefix(root).ok())
-                            == Some(path.as_path())
-                    });
-                    (!plain || path.starts_with(relative))
-                        && dunce::canonicalize(path).ok() != *target
+                let affected = targets.iter().any(|asset| {
+                    relative.starts_with(&asset.path)
+                        || asset.matches_target(source, link_parent.as_deref())
+                        || asset.was_retargeted(root.as_deref(), relative)
                 });
                 if affected {
                     *targets = Self::sources(recorded);
@@ -1065,7 +1062,7 @@ impl AppBuilder {
             // If this is a new asset, insert it into the artifacts so we can track it when hot reloading
             original_artifacts.assets.insert_asset(*bundled);
 
-            let from = Path::new(bundled.absolute_source_path());
+            let from = Path::new(bundled.recorded_source_path());
             self.asset_aliases.insert(from);
 
             let to = asset_dir.join(bundled.bundled_path());
@@ -1176,8 +1173,7 @@ impl AppBuilder {
             // hotreloading, we need to use the old asset location it was originally written to.
             let options = *resource.options();
             let esbuild = crate::esbuild::Esbuild::path_if_installed();
-            // CSS module names depend on the recorded path, not the watcher's canonical path.
-            let source = Path::new(resource.absolute_source_path());
+            let source = Path::new(resource.recorded_source_path());
             let res = asset_cache.reload(&options, source, &output_path, esbuild.as_deref());
             let bundled_name = PathBuf::from(resource.bundled_path());
             if let Err(e) = res {
@@ -1214,8 +1210,7 @@ impl AppBuilder {
         tracing::debug!("Pushing asset to device: {target:?}");
 
         let tools = self.build.workspace.android_tools()?;
-        // adb push nests either kind of source inside an existing directory. A link
-        // can switch between a directory and a file while retaining its bundled name.
+        // adb push nests either kind of source inside an existing directory.
         if bundled_name.file_name() != Some(bundled_name.as_os_str()) {
             bail!("Expected a single bundled asset name");
         }

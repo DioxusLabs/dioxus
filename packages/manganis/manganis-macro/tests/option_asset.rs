@@ -9,7 +9,7 @@ fn resolves_existing_asset() {
     assert_eq!(optional.to_string(), REQUIRED.to_string());
     assert_eq!(
         REQUIRED.resolve(),
-        std::path::absolute(REQUIRED.bundled().absolute_source_path()).unwrap()
+        std::path::absolute(REQUIRED.bundled().recorded_source_path()).unwrap()
     );
 }
 

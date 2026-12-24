@@ -2,16 +2,14 @@ use dx_asset_optimizer::{process_file_to, reprocess_file_to};
 use manganis::AssetOptions;
 use std::path::{Path, PathBuf};
 
-/// Hot reload replaces the contents of hashed outputs without changing their URLs.
-/// Keep the invalidations outside the bundle, including across `dx serve` restarts.
 pub(super) struct AssetCache {
-    dirty: PathBuf,
+    reload_marker_dir: PathBuf,
 }
 
 impl AssetCache {
     pub(super) fn new(platform_dir: &Path) -> Self {
         Self {
-            dirty: platform_dir.join(".reloaded-assets"),
+            reload_marker_dir: platform_dir.join(".reloaded-assets"),
         }
     }
 
@@ -25,8 +23,8 @@ impl AssetCache {
         if options.hash_suffix()
             && let Some(name) = output.file_name()
         {
-            std::fs::create_dir_all(&self.dirty)?;
-            std::fs::write(self.dirty.join(name), [])?;
+            std::fs::create_dir_all(&self.reload_marker_dir)?;
+            std::fs::write(self.reload_marker_dir.join(name), [])?;
         }
         reprocess_file_to(options, source, output, esbuild)
     }
@@ -40,10 +38,10 @@ impl AssetCache {
     ) -> anyhow::Result<()> {
         if options.hash_suffix()
             && let Some(name) = output.file_name()
-            && self.dirty.join(name).try_exists()?
+            && self.reload_marker_dir.join(name).try_exists()?
         {
             reprocess_file_to(options, source, output, esbuild)?;
-            std::fs::remove_file(self.dirty.join(name))?;
+            std::fs::remove_file(self.reload_marker_dir.join(name))?;
             return Ok(());
         }
         process_file_to(options, source, output, esbuild)

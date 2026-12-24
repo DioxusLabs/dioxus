@@ -43,7 +43,6 @@ pub fn reprocess_file_to(
     // goes well. Without this, the user could quit in the middle of processing and the file will look complete to the
     // caching system even though it is empty.
     let resolved_options = resolve_asset_options(source, options.variant());
-    // Never reuse children left by an interrupted folder build: their names aren't hashed.
     let staging;
     let temp_path = if matches!(resolved_options, ResolvedAssetType::Folder(_)) {
         staging = tempfile::tempdir_in(output_path.parent().unwrap_or(Path::new(".")))?;
@@ -135,7 +134,6 @@ fn hot_reload_replaces_a_hashed_folder_at_its_original_path() {
     let options = AssetOptions::builder().into_asset_options();
     process_file_to(&options, &source, &output, None).unwrap();
     std::fs::remove_file(source.join("old.txt")).unwrap();
-    // A failed prior attempt created a directory where this version needs a file.
     std::fs::create_dir_all(dir.path().join("partial.icons-dxh123/new.txt")).unwrap();
     std::fs::write(source.join("new.txt"), "new").unwrap();
     reprocess_file_to(&options, &source, &output, None).unwrap();

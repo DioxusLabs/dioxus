@@ -9,7 +9,6 @@ use std::{fmt::Debug, hash::Hash, path::PathBuf};
 /// to use.
 #[derive(Debug, Eq, Clone, Copy, SerializeConst, serde::Serialize, serde::Deserialize)]
 pub struct BundledAsset {
-    /// The recorded source path (absolute by default)
     absolute_source_path: ConstStr,
 
     /// The bundled path of the asset
@@ -77,8 +76,13 @@ impl BundledAsset {
 
     /// Get the source path, absolute by default or relative to `MANGANIS_ASSET_ROOT`
     /// when compiled with that setting. The source may not be available after bundling.
-    pub fn absolute_source_path(&self) -> &str {
+    pub fn recorded_source_path(&self) -> &str {
         self.absolute_source_path.as_str()
+    }
+
+    /// Compatibility alias for [`Self::recorded_source_path`], which may be relative.
+    pub fn absolute_source_path(&self) -> &str {
+        self.recorded_source_path()
     }
 
     /// Get the options for the asset
@@ -157,8 +161,7 @@ impl Asset {
     /// Run unbundled apps from `MANGANIS_ASSET_ROOT` when using root-relative assets.
     pub fn resolve(&self) -> PathBuf {
         if !dx_env::is_bundled_app() {
-            // Native renderers need absolute URLs, but the build root must not be embedded.
-            let source = PathBuf::from(self.bundled().absolute_source_path());
+            let source = PathBuf::from(self.bundled().recorded_source_path());
             if source.is_relative() {
                 return std::path::absolute(&source).unwrap_or(source);
             }

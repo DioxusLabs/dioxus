@@ -48,10 +48,8 @@ fn hash_file(options: &AssetOptions, source: &Path) -> anyhow::Result<AssetHash>
     // Create a hasher
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     options.hash(&mut hash);
-    // Distinct sandbox links with identical initial contents can diverge during hot reload.
     if source.is_relative() && options.hash_suffix() {
         source.hash(&mut hash);
-        // A link can also change kind without changing its name or options.
         std::fs::metadata(source)?.is_dir().hash(&mut hash);
     }
 
@@ -97,24 +95,10 @@ pub(crate) fn hash_file_with_options(
             hash_file_contents(source, hasher)?;
         }
 
-        // A sandbox link keeps its name when retargeted. Include the tree layout and
-        // boundaries, independent of the host filesystem's directory iteration order.
         ResolvedAssetType::Folder(_) if source.is_relative() => {
-            let mut entries = std::fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
-            entries.sort_by_cached_key(|entry| entry.file_name());
-            entries.len().hash(hasher);
-            let child_options = AssetOptions::builder()
-                .with_hash_suffix(false)
-                .into_asset_options();
-            for entry in entries {
-                let path = entry.path();
-                entry.file_name().hash(hasher);
-                std::fs::metadata(&path)?.is_dir().hash(hasher);
-                hasher.write(hash_file(&child_options, &path)?.bytes());
-            }
+            hash_sandbox_folder(source, hasher)?;
         }
 
-        // Keep existing absolute-path hashes unchanged.
         ResolvedAssetType::Folder(_) => {
             for file in std::fs::read_dir(source)?.flatten() {
                 let path = file.path();
@@ -134,6 +118,22 @@ pub(crate) fn hash_file_with_options(
         }
     }
 
+    Ok(())
+}
+
+fn hash_sandbox_folder(source: &Path, hasher: &mut impl Hasher) -> anyhow::Result<()> {
+    let mut entries = std::fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_cached_key(|entry| entry.file_name());
+    entries.len().hash(hasher);
+    let child_options = AssetOptions::builder()
+        .with_hash_suffix(false)
+        .into_asset_options();
+    for entry in entries {
+        let path = entry.path();
+        entry.file_name().hash(hasher);
+        std::fs::metadata(&path)?.is_dir().hash(hasher);
+        hasher.write(hash_file(&child_options, &path)?.bytes());
+    }
     Ok(())
 }
 
