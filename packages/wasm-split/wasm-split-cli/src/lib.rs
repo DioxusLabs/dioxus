@@ -557,7 +557,7 @@ impl<'a> Splitter<'a> {
     fn create_ifunc_initializers(&self, out: &mut Module, unique_symbols: &HashSet<Node>) {
         let ifunc_table = self.load_funcref_table(out);
 
-        let mut initializers = HashMap::new();
+        let mut initializers = BTreeMap::new();
         for segment in out.elements.iter_mut() {
             let ElementKind::Active { offset, .. } = &mut segment.kind else {
                 continue;
@@ -1547,4 +1547,54 @@ fn parse_bytes_to_data_segment(bytes: &[u8]) -> Result<RawDataSection<'_>> {
         symbols,
         data_symbols,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_module_bytes_are_reproducible() {
+        let mut module = Module::default();
+        let ty = module.types.add(&[], &[]);
+        module.add_import_func("env", "__wasm_split_00___test___00_import_hash_run", ty);
+        let mut main = FunctionBuilder::new(&mut module.types, &[], &[]);
+        main.name("main".into());
+        let main = main.finish(vec![], &mut module.funcs);
+        module.exports.add("main", main);
+        let mut builder = FunctionBuilder::new(&mut module.types, &[], &[]);
+        builder.name("run".into());
+        let entry = builder.finish(vec![], &mut module.funcs);
+        module
+            .exports
+            .add("__wasm_split_00___test___00_export_hash_run", entry);
+        let table = module
+            .tables
+            .add_local(false, 16, Some(16), RefType::FUNCREF);
+        module.elements.add(
+            ElementKind::Active {
+                table,
+                offset: ConstExpr::Value(ir::Value::I32(0)),
+            },
+            ElementItems::Functions(vec![entry; 16]),
+        );
+        for name in ["reloc.CODE", "reloc.DATA"] {
+            module.customs.add(walrus::RawCustomSection {
+                name: name.into(),
+                data: vec![0, 0],
+            });
+        }
+
+        let input = module.emit_wasm();
+        let emit = || Splitter::new(&input, &input).unwrap().emit().unwrap();
+        let baseline = emit();
+        assert_eq!(baseline.modules.len(), 1);
+        for _ in 0..8 {
+            let repeated = emit();
+            assert!(
+                baseline.modules[0].bytes == repeated.modules[0].bytes,
+                "splitting identical inputs changed the emitted module bytes",
+            );
+        }
+    }
 }
