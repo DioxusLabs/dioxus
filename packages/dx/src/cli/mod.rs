@@ -95,7 +95,7 @@ pub(crate) enum Commands {
     #[clap(subcommand)]
     Print(print::Print),
 
-    /// Translate a source file into Dioxus code.
+    /// Translate HTML into Dioxus code, reading from stdin if neither --file nor --raw is given.
     #[clap(name = "translate")]
     Translate(translate::Translate),
 
