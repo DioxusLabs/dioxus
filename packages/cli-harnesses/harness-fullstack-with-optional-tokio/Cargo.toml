@@ -14,3 +14,6 @@ tokio = { workspace = true, features = ["full"], optional = true }
 default = []
 server = ["dioxus/server", "dep:tokio"]
 web = ["dioxus/web"]
+
+[lints]
+workspace = true

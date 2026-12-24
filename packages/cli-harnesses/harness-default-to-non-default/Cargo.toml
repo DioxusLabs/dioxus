@@ -11,3 +11,6 @@ dioxus = { workspace = true, features = [] }
 [features]
 default=["web"]
 web=["dioxus/web"]
+
+[lints]
+workspace = true

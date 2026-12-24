@@ -1,0 +1,41 @@
+package dev.dioxus.main
+
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+
+typealias BuildConfig = {{application_id}}.BuildConfig
+
+class MainActivity : WryActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Android 15+ draws apps that target API 35 or higher behind the system bars.
+        if (Build.VERSION.SDK_INT >= 35 && applicationInfo.targetSdkVersion >= 35) {
+            keepContentInsideSystemBars()
+        }
+    }
+
+    private fun keepContentInsideSystemBars() {
+        val content = findViewById<View>(android.R.id.content)
+        content.setBackgroundColor(Color.BLACK)
+        WindowCompat.getInsetsController(window, content).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(content) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+    }
+}

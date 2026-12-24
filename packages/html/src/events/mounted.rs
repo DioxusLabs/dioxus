@@ -6,6 +6,8 @@ use std::{
     pin::Pin,
 };
 
+use super::PointerId;
+
 /// An Element that has been rendered and allows reading and modifying information about it.
 ///
 /// Different platforms will have different implementations and different levels of support for this trait. Renderers that do not support specific features will return `None` for those queries.
@@ -50,6 +52,27 @@ pub trait RenderedElementBacking: std::any::Any {
 
     /// Set the focus on the element
     fn set_focus(&self, _focus: bool) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        Box::pin(async { Err(MountedError::NotSupported) })
+    }
+
+    /// Capture pointer events for the given pointer on this element
+    fn set_pointer_capture(
+        &self,
+        _pointer_id: PointerId,
+    ) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        Box::pin(async { Err(MountedError::NotSupported) })
+    }
+
+    /// Release pointer capture for the given pointer on this element
+    fn release_pointer_capture(
+        &self,
+        _pointer_id: PointerId,
+    ) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        Box::pin(async { Err(MountedError::NotSupported) })
+    }
+
+    /// Wait for all currently active CSS animations and transitions on this element to finish
+    fn await_all_animations(&self) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
         Box::pin(async { Err(MountedError::NotSupported) })
     }
 }
@@ -200,6 +223,37 @@ impl MountedData {
         self.inner.set_focus(focus)
     }
 
+    /// Capture events for an active pointer, even when it moves outside this element.
+    ///
+    /// Use the ID from [`PointerData::pointer_id`](super::PointerData::pointer_id), typically
+    /// from a pointer-down event. Capture is automatically released when the pointer goes up
+    /// or is canceled.
+    #[doc(alias = "setPointerCapture")]
+    pub fn set_pointer_capture(
+        &self,
+        pointer_id: PointerId,
+    ) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        self.inner.set_pointer_capture(pointer_id)
+    }
+
+    /// Release pointer capture so that subsequent events follow normal hit testing.
+    #[doc(alias = "releasePointerCapture")]
+    pub fn release_pointer_capture(
+        &self,
+        pointer_id: PointerId,
+    ) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        self.inner.release_pointer_capture(pointer_id)
+    }
+
+    /// Wait for all currently active CSS animations and transitions on this element to finish.
+    ///
+    /// Resolves immediately if the element has no active animations. If an animation is canceled
+    /// before finishing, it is treated as settled rather than an error.
+    #[doc(alias = "getAnimations")]
+    pub fn await_all_animations(&self) -> Pin<Box<dyn Future<Output = MountedResult<()>>>> {
+        self.inner.await_all_animations()
+    }
+
     /// Downcast this event to a concrete event type
     #[inline(always)]
     pub fn downcast<T: 'static>(&self) -> Option<&T> {
@@ -207,7 +261,7 @@ impl MountedData {
     }
 }
 
-use dioxus_core::Event;
+use dioxus_vdom::Event;
 
 use crate::geometry::{PixelsRect, PixelsSize, PixelsVector2D};
 

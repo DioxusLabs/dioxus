@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use dioxus::prelude::*;
+use dioxus_core::prelude::*;
 
 #[test]
 fn simple() {
@@ -9,7 +9,7 @@ fn simple() {
     }
 
     let mut dom = VirtualDom::new(App);
-    dom.rebuild(&mut dioxus_core::NoOpMutations);
+    dom.rebuild(&mut dioxus_vdom::NoOpMutations);
 
     assert_eq!(dioxus_ssr::render(&dom), "<div>hello!</div>");
 

@@ -9,3 +9,6 @@ publish = false
 dioxus = { workspace = true, features = ["desktop"] }
 
 [features]
+
+[lints]
+workspace = true

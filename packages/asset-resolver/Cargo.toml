@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/DioxusLabs/dioxus/"
 homepage = "https://dioxuslabs.com"
 keywords = ["web", "desktop", "mobile", "gui", "wasm"]
-rust-version = "1.85.0"
+rust-version = "1.96.1"
 
 [dependencies]
 thiserror = { workspace = true }
@@ -17,7 +17,7 @@ thiserror = { workspace = true }
 http = { workspace = true, optional = true }
 percent-encoding = { workspace = true, optional = true }
 infer = { workspace = true, optional = true }
-dioxus-cli-config = { workspace = true, optional = true }
+dx-env = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt"], optional = true }
 
 # browser resolver dependencies
@@ -32,10 +32,13 @@ ndk-sys = { version = "0.6.0" }
 ndk-context = { version = "0.1.1" }
 
 [dev-dependencies]
-dioxus = { workspace = true }
+dioxus = { path = "../dioxus" }
 serde_json = { workspace = true }
 
 [features]
 default = []
 web = ["dep:web-sys", "dep:js-sys", "dep:wasm-bindgen-futures"]
-native = ["dep:http", "dep:percent-encoding", "dep:infer", "dep:dioxus-cli-config", "dep:tokio"]
+native = ["dep:http", "dep:percent-encoding", "dep:infer", "dep:dx-env", "dep:tokio"]
+
+[lints]
+workspace = true

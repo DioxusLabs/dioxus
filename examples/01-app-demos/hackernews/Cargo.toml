@@ -17,3 +17,6 @@ serde = { workspace = true, features = ["derive"] }
 default = []
 server = ["dioxus/server"]
 web = ["dioxus/web"]
+
+[lints]
+workspace = true

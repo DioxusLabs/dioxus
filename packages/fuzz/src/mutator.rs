@@ -134,6 +134,7 @@ fn shrink_case(candidates: &mut Candidates<'_>, case: &mut FuzzCase) -> MutatisR
         })?;
     }
 
+    #[allow(clippy::needless_range_loop)]
     for index in 0..len {
         let replacements = simplified_ops(&case.ops[index]);
         if replacements.is_empty() {
@@ -779,7 +780,7 @@ fn biased_attr(value: u8) -> AttrSpec {
         0 => AttrValueSpec::Text(value),
         1 => AttrValueSpec::Float(value),
         2 => AttrValueSpec::Int(value),
-        3 => AttrValueSpec::Bool(value % 2 == 0),
+        3 => AttrValueSpec::Bool(value.is_multiple_of(2)),
         4 => AttrValueSpec::Any(value),
         5 => AttrValueSpec::None,
         _ => AttrValueSpec::Listener,
