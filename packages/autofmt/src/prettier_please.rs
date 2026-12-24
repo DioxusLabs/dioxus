@@ -15,17 +15,44 @@ impl Writer<'_> {
 
 // we use weird unicode alternatives to avoid conflicts with the actual rsx! macro
 const MARKER: &str = "𝕣𝕤𝕩";
-const MARKER_REPLACE: &str = "𝕣𝕤𝕩! {}";
 
 pub fn unparse_expr(expr: &Expr, src: &str, cfg: &IndentOptions) -> String {
     struct ReplaceMacros<'a> {
         src: &'a str,
-        formatted_stack: Vec<String>,
+        formatted_stack: Vec<(String, String)>,
+        in_vec: bool,
         cfg: &'a IndentOptions,
     }
 
     impl VisitMut for ReplaceMacros<'_> {
         fn visit_macro_mut(&mut self, i: &mut syn::Macro) {
+            // Macro arguments are opaque to syn. Both forms of vec! use array
+            // syntax, so visit their expressions before prettyplease prints them.
+            if i.path.is_ident("vec") {
+                let args = &i.tokens;
+                let Ok(mut array) = syn::parse2::<Expr>(quote::quote!([#args])) else {
+                    return;
+                };
+                let before = self.formatted_stack.len();
+                let nested = std::mem::replace(&mut self.in_vec, true);
+                self.visit_expr_mut(&mut array);
+                self.in_vec = nested;
+
+                // Strip only the brackets we supplied above.
+                if self.formatted_stack.len() != before
+                    && let Some(proc_macro2::TokenTree::Group(group)) =
+                        quote::quote!(#array).into_iter().next()
+                {
+                    i.tokens = group.stream();
+                }
+                return;
+            }
+
+            // Don't rewrite qualified names or other macros inside a vector.
+            if self.in_vec && !i.path.is_ident("rsx") {
+                return;
+            }
+
             // replace the macro with a block that roughly matches the macro
             if let Some("rsx" | "render") = i
                 .path
@@ -38,16 +65,26 @@ pub fn unparse_expr(expr: &Expr, src: &str, cfg: &IndentOptions) -> String {
                 // we'll use information about the macro to replace it with another formatted block
                 // once we've written out the unparsed expr from prettyplease, we can replace
                 // this dummy block with the actual formatted block
-                let body = CallBody::parse_strict.parse2(i.tokens.clone()).unwrap();
+                let Ok(body) = CallBody::parse_strict.parse2(i.tokens.clone()) else {
+                    return;
+                };
                 let multiline = !Writer::is_short_rsx_call(&body.body().roots);
-                let mut formatted = {
-                    let mut writer = Writer::new(self.src, self.cfg.clone());
-                    _ = writer.write_body_nodes(&body.body().roots).ok();
-                    writer.consume()
+                let mut writer = Writer::new(self.src, self.cfg.clone());
+                if writer.write_body_nodes(&body.body().roots).is_err() {
+                    return;
                 }
-                .unwrap();
+                let Some(mut formatted) = writer.consume() else {
+                    return;
+                };
 
-                i.path = syn::parse_str(MARKER).unwrap();
+                // Give prettyplease a full line for each vector entry so the
+                // inserted block is indented one level inside the brackets.
+                let marker = if self.in_vec {
+                    format!("{MARKER:_<90}")
+                } else {
+                    MARKER.to_owned()
+                };
+                i.path = syn::parse_str(&marker).unwrap();
                 i.tokens = Default::default();
 
                 // make sure to transform the delimiter to a brace so the marker can be found
@@ -72,7 +109,8 @@ pub fn unparse_expr(expr: &Expr, src: &str, cfg: &IndentOptions) -> String {
                 }
 
                 // Save this formatted block for later, when we apply it to the original expr
-                self.formatted_stack.push(formatted)
+                self.formatted_stack
+                    .push((format!("{marker}! {{}}"), formatted))
             }
 
             syn::visit_mut::visit_macro_mut(self, i);
@@ -84,6 +122,7 @@ pub fn unparse_expr(expr: &Expr, src: &str, cfg: &IndentOptions) -> String {
         src,
         cfg,
         formatted_stack: vec![],
+        in_vec: false,
     };
 
     // builds the expression stack
@@ -94,7 +133,7 @@ pub fn unparse_expr(expr: &Expr, src: &str, cfg: &IndentOptions) -> String {
     let mut unparsed = unparse_inner(&modified_expr);
 
     // now we can replace the macros with the formatted blocks
-    for fmted in replacer.formatted_stack.drain(..) {
+    for (marker, fmted) in replacer.formatted_stack.drain(..) {
         let is_multiline = fmted.ends_with('}') || fmted.contains('\n');
         let is_empty = fmted.trim().is_empty();
 
@@ -108,7 +147,7 @@ pub fn unparse_expr(expr: &Expr, src: &str, cfg: &IndentOptions) -> String {
         let mut whitespace = 0;
 
         for line in unparsed.lines() {
-            if line.contains(MARKER) {
+            if line.contains(&marker) {
                 whitespace = line.matches(cfg.indent_str()).count();
                 break;
             }
@@ -141,7 +180,7 @@ pub fn unparse_expr(expr: &Expr, src: &str, cfg: &IndentOptions) -> String {
         // Replace the dioxus_autofmt_block__________ token with the formatted block
         out_fmt.push('}');
 
-        unparsed = unparsed.replacen(MARKER_REPLACE, &out_fmt, 1);
+        unparsed = unparsed.replacen(&marker, &out_fmt, 1);
         continue;
     }
 

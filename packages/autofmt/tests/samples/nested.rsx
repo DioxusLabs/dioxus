@@ -145,3 +145,24 @@ fn App() -> Element {
         }
     }
 }
+
+fn nested_vec() {
+    rsx! {
+        {
+            let fields = vec![
+                rsx! {
+                    input { id: "name" }
+                },
+                rsx! {
+                    button { "Submit" }
+                },
+            ];
+            let repeated = vec![
+                rsx! {
+                    span { "item" }
+                };
+                2
+            ];
+        }
+    }
+}
