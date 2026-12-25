@@ -16,6 +16,12 @@ fn app() -> Element {
         svg { circle { cx: 50, cy: 50, r: 40, stroke: "green", fill: "yellow" } }
         div { class: "raw-attribute-div", "raw-attribute": "raw-attribute-value" }
         div { class: "hidden-attribute-div", hidden: true }
+        // Regression test for https://github.com/DioxusLabs/dioxus/issues/5240
+        div {
+            class: "any-attribute-div",
+            title: std::rc::Rc::new(String::from("any value")) as std::rc::Rc<dyn dioxus::core::AnyValue>,
+            "any attribute"
+        }
         div {
             class: "dangerous-inner-html-div",
             dangerous_inner_html: "<p>hello dangerous inner html</p>"

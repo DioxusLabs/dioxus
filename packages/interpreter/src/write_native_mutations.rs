@@ -95,7 +95,11 @@ impl WriteMutations for MutationState {
                 .channel
                 .remove_current_attribute(name, ns.unwrap_or_default()),
             dioxus_vdom::BorrowedAttributeValue::Any(_) => {
-                unreachable!("Any attributes are not supported by the current renderer")
+                tracing::error!(
+                    "Attribute `{name}` was set to an `AttributeValue::Any`, which HTML elements can't render. The attribute will be ignored; pass a string, number or bool instead."
+                );
+                self.channel
+                    .remove_current_attribute(name, ns.unwrap_or_default())
             }
         }
     }
