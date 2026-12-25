@@ -76,6 +76,7 @@ features = [
     "ScrollToOptions",
     "Selection",
     "Text",
+    "ToggleEvent",
     "Touch",
     "TouchEvent",
     "TouchList",
