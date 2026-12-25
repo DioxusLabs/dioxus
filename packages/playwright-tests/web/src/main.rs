@@ -66,6 +66,10 @@ fn app() -> Element {
         DocumentElements {}
         MergeStyles {}
         StyleAttributeDropsDeclarations {}
+        StyleNamespaceOwnership {}
+        StyleNamespaceShorthand {}
+        StyleVarShorthand {}
+        StyleAttributeRemoval {}
         SelectMultiple {}
     }
 }
@@ -250,6 +254,97 @@ fn StyleAttributeDropsDeclarations() -> Element {
             class: "toggle-style-attribute-button",
             onclick: move |_| include_background.toggle(),
             "Toggle style"
+        }
+    }
+}
+
+// Regression test for namespaced style ownership across renders
+#[component]
+fn StyleNamespaceOwnership() -> Element {
+    let mut step = use_signal(|| 0u8);
+    let style = if step() == 2 {
+        "width: 10px"
+    } else {
+        "color: red"
+    };
+    let color = if step() >= 1 { Some("blue") } else { None };
+    rsx! {
+        div {
+            id: "style-namespace-div",
+            style: style,
+            color: color,
+        }
+        button {
+            class: "advance-style-namespace-button",
+            onclick: move |_| step += 1,
+            "Advance style namespace"
+        }
+    }
+}
+
+// Regression test for namespaced style shorthands surviving style attribute updates
+#[component]
+fn StyleNamespaceShorthand() -> Element {
+    let mut step = use_signal(|| 0u8);
+    let style = if step() == 2 {
+        "width: 20px"
+    } else {
+        "color: red"
+    };
+    let background = if step() >= 1 {
+        Some("rgb(0, 128, 0)")
+    } else {
+        None
+    };
+    rsx! {
+        div {
+            id: "style-shorthand-div",
+            style: style,
+            background: background,
+        }
+        button {
+            class: "advance-style-shorthand-button",
+            onclick: move |_| step += 1,
+            "Advance style shorthand"
+        }
+    }
+}
+
+// Regression test for var() shorthand declarations when the style attribute updates
+#[component]
+fn StyleVarShorthand() -> Element {
+    let mut use_var = use_signal(|| false);
+    rsx! {
+        div {
+            id: "style-var-div",
+            style: if use_var() {
+                "background: var(--surface, rgb(0, 128, 0))"
+            } else {
+                "background: rgb(0, 0, 255)"
+            },
+        }
+        button {
+            class: "toggle-style-var-button",
+            onclick: move |_| use_var.toggle(),
+            "Toggle style var"
+        }
+    }
+}
+
+// Regression test for removing the style attribute while namespaced styles exist
+#[component]
+fn StyleAttributeRemoval() -> Element {
+    let mut show_style = use_signal(|| true);
+    rsx! {
+        div {
+            id: "style-remove-div",
+            style: if show_style() { Some("width: 10px") } else { None },
+            background_color: "rgb(0, 128, 0)",
+        }
+        button {
+            class: "toggle-style-remove-button",
+            onclick: move |_| show_style.toggle(),
+            "Toggle style removal"
         }
     }
 }
