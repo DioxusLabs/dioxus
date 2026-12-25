@@ -3652,6 +3652,7 @@ dependencies = [
  "serde",
  "sledgehammer_bindgen",
  "sledgehammer_utils",
+ "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

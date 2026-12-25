@@ -109,7 +109,12 @@ impl WriteMutations for WebsysDom {
             BorrowedAttributeValue::None => {
                 return self.interpreter.remove_current_attribute(name, ns);
             }
-            BorrowedAttributeValue::Any(_) => unreachable!(),
+            BorrowedAttributeValue::Any(_) => {
+                tracing::error!(
+                    "Attribute `{name}` was set to an `AttributeValue::Any`, which HTML elements can't render. The attribute will be ignored; pass a string, number or bool instead."
+                );
+                return self.interpreter.remove_current_attribute(name, ns);
+            }
         };
 
         self.interpreter.set_current_attribute(name, text_value, ns)
