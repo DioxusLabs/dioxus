@@ -199,6 +199,99 @@ test("merge styles", async ({ page }) => {
   await expect(div).toHaveCSS("height", "100px");
 });
 
+test("style attribute update drops declarations", async ({ page }) => {
+  await page.goto("http://localhost:9990");
+  // wait until the div is mounted
+  const div = page.locator("div#style-attribute-div");
+  await div.waitFor({ state: "attached" });
+  const button = page.locator("button.toggle-style-attribute-button");
+
+  // Initially both declarations are present
+  await expect(div).toHaveCSS("color", "rgb(255, 0, 0)");
+  await expect(div).toHaveCSS("background-color", "rgb(0, 0, 255)");
+
+  // Update the style attribute to a value that drops the background declaration
+  // The dropped declaration must actually be removed, not restored (issue #5810)
+  await button.click();
+  await expect(div).toHaveCSS("color", "rgb(255, 0, 0)");
+  await expect(div).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+
+  // Toggling back must restore the declaration again
+  await button.click();
+  await expect(div).toHaveCSS("background-color", "rgb(0, 0, 255)");
+});
+
+test("namespaced style write is preserved when style attribute updates", async ({ page }) => {
+  await page.goto("http://localhost:9990");
+  const div = page.locator("div#style-namespace-div");
+  await div.waitFor({ state: "attached" });
+  const button = page.locator("button.advance-style-namespace-button");
+
+  await expect(div).toHaveCSS("color", "rgb(255, 0, 0)");
+
+  // A namespaced write changes the color to blue and takes ownership away from
+  // the style attribute
+  await button.click();
+  await expect(div).toHaveCSS("color", "rgb(0, 0, 255)");
+
+  // Updating the style attribute drops color from the attribute but must keep
+  // the namespaced blue declaration
+  await button.click();
+  await expect(div).toHaveCSS("width", "10px");
+  await expect(div).toHaveCSS("color", "rgb(0, 0, 255)");
+});
+
+test("namespaced shorthand survives style attribute update", async ({ page }) => {
+  await page.goto("http://localhost:9990");
+  const div = page.locator("div#style-shorthand-div");
+  await div.waitFor({ state: "attached" });
+  const button = page.locator("button.advance-style-shorthand-button");
+
+  await expect(div).toHaveCSS("color", "rgb(255, 0, 0)");
+
+  // A namespaced shorthand write expands to longhands owned by the namespace
+  await button.click();
+  await expect(div).toHaveCSS("background-color", "rgb(0, 128, 0)");
+
+  // The later style attribute update must not drop the namespaced shorthand
+  await button.click();
+  await expect(div).toHaveCSS("width", "20px");
+  await expect(div).toHaveCSS("background-color", "rgb(0, 128, 0)");
+});
+
+test("style attribute with var() shorthand updates", async ({ page }) => {
+  await page.goto("http://localhost:9990");
+  const div = page.locator("div#style-var-div");
+  await div.waitFor({ state: "attached" });
+  const button = page.locator("button.toggle-style-var-button");
+
+  await expect(div).toHaveCSS("background-color", "rgb(0, 0, 255)");
+
+  await button.click();
+  await expect(div).toHaveCSS("background-color", "rgb(0, 128, 0)");
+
+  await button.click();
+  await expect(div).toHaveCSS("background-color", "rgb(0, 0, 255)");
+});
+
+test("removing style attribute preserves namespaced styles", async ({ page }) => {
+  await page.goto("http://localhost:9990");
+  const div = page.locator("div#style-remove-div");
+  await div.waitFor({ state: "attached" });
+  const button = page.locator("button.toggle-style-remove-button");
+
+  await expect(div).toHaveCSS("width", "10px");
+  await expect(div).toHaveCSS("background-color", "rgb(0, 128, 0)");
+
+  await button.click();
+  await expect(div).not.toHaveCSS("width", "10px");
+  await expect(div).toHaveCSS("background-color", "rgb(0, 128, 0)");
+
+  await button.click();
+  await expect(div).toHaveCSS("width", "10px");
+  await expect(div).toHaveCSS("background-color", "rgb(0, 128, 0)");
+});
+
 test("select multiple", async ({ page }) => {
   await page.goto("http://localhost:9990");
   // wait until the select element is mounted
