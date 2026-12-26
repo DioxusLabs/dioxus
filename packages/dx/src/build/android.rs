@@ -58,6 +58,7 @@
 //! ```
 //! Notice that we *could* feasibly build this ourselves :)
 
+use super::android_host::{ActiveAndroidHosts, AndroidHost};
 use crate::BuildRequest;
 use crate::{BuildContext, Result};
 use anyhow::{Context, bail};
@@ -182,8 +183,8 @@ impl BuildRequest {
             version: self.crate_version(),
             android_bundle: self.config.bundle.android.clone(),
             min_sdk: self.config.android.min_sdk.unwrap_or(24),
-            target_sdk: self.config.android.target_sdk.unwrap_or(34),
-            compile_sdk: self.config.android.compile_sdk.unwrap_or(34),
+            target_sdk: self.config.android.target_sdk.unwrap_or(36),
+            compile_sdk: self.config.android.compile_sdk.unwrap_or(37),
             permissions,
             features,
             raw_manifest,
@@ -275,20 +276,12 @@ impl BuildRequest {
             manifest_xml,
         )?;
 
-        // Write the main activity manually since tao dropped support for it
-        let main_activity = match self.config.application.android_main_activity.as_deref() {
-            Some(activity) => std::fs::read_to_string(self.package_manifest_dir().join(activity))
-                .context("Failed to locate custom MainActivity.kt")?,
-            _ => hbs.render_template(
-                include_str!("../../assets/android/MainActivity.kt.hbs"),
-                &hbs_data,
-            )?,
-        };
-        write(
-            self.wry_android_kotlin_files_out_dir()
-                .join("MainActivity.kt"),
-            main_activity,
-        )?;
+        // A generated activity is written after the cargo build, by `write_android_activity`
+        if let Some(activity) = self.config.application.android_main_activity.as_deref() {
+            let main_activity = std::fs::read_to_string(self.package_manifest_dir().join(activity))
+                .context("Failed to locate custom MainActivity.kt")?;
+            write(app_kotlin_out.join("MainActivity.kt"), main_activity)?;
+        }
 
         // Write the res folder, containing stuff like default icons, colors, and menubars.
         let res = app_main.join("res");
@@ -978,6 +971,52 @@ impl BuildRequest {
         fs::write(settings_gradle, contents)?;
 
         Ok(())
+    }
+
+    /// Generate the `MainActivity` that matches the crate hosting the app, unless the user provided one.
+    pub(crate) fn write_android_activity(&self, hosts: &ActiveAndroidHosts) -> Result<()> {
+        if self.config.application.android_main_activity.is_some() {
+            // A custom activity may not need the library, so don't fail the build without it
+            match hosts.game_activity_version() {
+                Ok(Some(version)) => self.add_games_activity_dependency(&version)?,
+                Ok(None) => {}
+                Err(err) => tracing::warn!("Not adding the games-activity dependency: {err}"),
+            }
+            return Ok(());
+        }
+
+        let host = hosts.detect(self.renderer)?;
+        tracing::debug!("Using Android host {host:?} from {hosts:?}");
+
+        let template = match &host {
+            AndroidHost::Wry => include_str!("../../assets/android/MainActivity.kt.hbs"),
+            AndroidHost::NativeActivity => {
+                include_str!("../../assets/android/NativeMainActivity.kt.hbs")
+            }
+            AndroidHost::GameActivity { version } => {
+                self.add_games_activity_dependency(version)?;
+                include_str!("../../assets/android/GameMainActivity.kt.hbs")
+            }
+        };
+
+        let main_activity = handlebars::Handlebars::new().render_template(
+            template,
+            &serde_json::json!({ "application_id": self.bundle_identifier() }),
+        )?;
+        std::fs::write(
+            self.wry_android_kotlin_files_out_dir()
+                .join("MainActivity.kt"),
+            main_activity,
+        )?;
+
+        Ok(())
+    }
+
+    fn add_games_activity_dependency(&self, version: &str) -> Result<()> {
+        self.ensure_gradle_dependency(
+            &self.root_dir().join("app").join("build.gradle.kts"),
+            &format!("implementation(\"androidx.games:games-activity:{version}\")"),
+        )
     }
 
     fn wry_android_kotlin_files_out_dir(&self) -> PathBuf {
