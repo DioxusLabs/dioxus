@@ -390,6 +390,50 @@ fn all_empty_fragment_children_insert_into_slot_fallback() {
     assert_eq!(summary.replaces, 0);
 }
 
+#[test]
+fn non_keyed_tail_append_skips_trailing_empty_children_to_anchor() {
+    // All paired children keep the same template (Fragment), exercising the same-template
+    // non-keyed fast path:
+    // - phase 1: two live children plus a trailing DOM-empty child, so tail append must scan
+    //   backward and anchor after `second` (not `first`)
+    // - phase 2: all paired children become DOM-empty, so tail append falls back to slot anchor.
+    fn app() -> Element {
+        let items: &[Option<&str>] = match generation() % 3 {
+            0 => &[Some("first"), Some("second"), None],
+            1 => &[Some("first"), Some("second"), None, Some("tail")],
+            2 => &[None, None, None, None, Some("fallback")],
+            _ => unreachable!(),
+        };
+
+        rsx! {
+            div {
+                "before"
+                for item in items.iter().copied() {
+                    Fragment {
+                        if let Some(label) = item {
+                            span { "{label}" }
+                        }
+                    }
+                }
+                "after"
+            }
+        }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    let mut oracle = RendererOracle::new();
+    oracle.rebuild(&mut dom);
+    oracle.assert_matches_vdom(&dom);
+
+    for _ in 0..2 {
+        dom.mark_dirty(ScopeId::APP);
+        let summary = oracle.render(&mut dom);
+        oracle.assert_matches_vdom(&dom);
+        assert_eq!(summary.loads, 1);
+        assert_eq!(summary.replaces, 0);
+    }
+}
+
 fn rebuild(
     app: fn() -> Element,
     expected: Vec<SnapshotNode>,

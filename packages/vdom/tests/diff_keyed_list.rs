@@ -607,6 +607,278 @@ fn keyed_reorder_anchorless_child_gains_content() {
     oracle.assert_matches(expected_reordered);
 }
 
+#[test]
+fn keyed_same_keys_template_change_with_empty_sibling_gaining_content() {
+    fn app() -> Element {
+        let phase = generation() % 2;
+        let keys = ["a", "b"];
+        rsx! {
+            div {
+                "before"
+                {keys.iter().copied().map(|k| match (k, phase) {
+                    ("a", 0) => rsx! { p { key: "{k}", "a" } },
+                    ("a", _) => rsx! { em { key: "{k}", "a" } },
+                    ("b", 0) => rsx! { Fragment { key: "{k}" } },
+                    ("b", _) => rsx! {
+                        Fragment { key: "{k}",
+                            span { "b" }
+                        }
+                    },
+                    _ => unreachable!(),
+                })}
+            }
+        }
+    }
+
+    fn expected_initial() -> Element {
+        rsx! {
+            div {
+                "before"
+                p { "a" }
+            }
+        }
+    }
+
+    fn expected_updated() -> Element {
+        rsx! {
+            div {
+                "before"
+                em { "a" }
+                span { "b" }
+            }
+        }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    let mut oracle = RendererOracle::new();
+    oracle.rebuild(&mut dom);
+    oracle.assert_matches(expected_initial);
+
+    dom.mark_dirty(ScopeId::APP);
+    oracle.render(&mut dom);
+    oracle.assert_matches(expected_updated);
+}
+
+#[test]
+fn keyed_middle_insert_with_empty_neighbors_and_anchorless_suffix_gain() {
+    // Exercises pure middle insertion when:
+    // - phase 1: first suffix child is DOM-empty and second suffix child gains content
+    // - phase 2: all suffix children are DOM-empty so insertion must scan prefix in reverse
+    //   and anchor after `p2` (not `p1`)
+    // - phase 3: all prefix and suffix children are DOM-empty so insertion uses fallback
+    fn app() -> Element {
+        let phase = generation() % 4;
+        let items: &[(&str, Option<&str>)] = match phase {
+            0 => &[
+                ("p1", Some("p1")),
+                ("p2", Some("p2")),
+                ("s1", None),
+                ("s2", None),
+            ],
+            1 => &[
+                ("p1", Some("p1")),
+                ("p2", Some("p2")),
+                ("ins", Some("ins")),
+                ("s1", None),
+                ("s2", Some("s2")),
+            ],
+            2 => &[
+                ("p1", Some("p1")),
+                ("p2", Some("p2")),
+                ("ins2", Some("ins2")),
+                ("s1", None),
+                ("s2", None),
+            ],
+            3 => &[
+                ("p1", None),
+                ("p2", None),
+                ("ins3", Some("ins3")),
+                ("s1", None),
+                ("s2", None),
+            ],
+            _ => unreachable!(),
+        };
+
+        rsx! {
+            div {
+                "before"
+                for (k, label) in items.iter().copied() {
+                    Fragment { key: "{k}",
+                        if let Some(label) = label {
+                            span { id: "{k}", "{label}" }
+                        }
+                    }
+                }
+                "after"
+            }
+        }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    let mut oracle = RendererOracle::new();
+    oracle.rebuild(&mut dom);
+    oracle.assert_matches_vdom(&dom);
+
+    for _ in 0..3 {
+        dom.mark_dirty(ScopeId::APP);
+        oracle.render(&mut dom);
+        oracle.assert_matches_vdom(&dom);
+    }
+}
+
+#[test]
+fn keyed_middle_removal_with_prefix_template_change() {
+    // Removing a middle key while a prefix child also changes template leaves `old` middle
+    // non-empty and `new` middle empty on the fallback plan path.
+    fn app() -> Element {
+        let phase = generation() % 2;
+        let keys: &[&str] = if phase == 0 {
+            &["a", "gone", "c"]
+        } else {
+            &["a", "c"]
+        };
+        rsx! {
+            div {
+                {keys.iter().copied().map(|k| match (k, phase) {
+                    ("a", 0) => rsx! { p { key: "{k}", "a" } },
+                    ("a", _) => rsx! { em { key: "{k}", "a" } },
+                    ("gone", _) => rsx! { span { key: "{k}", "gone" } },
+                    ("c", _) => rsx! { p { key: "{k}", "c" } },
+                    _ => unreachable!(),
+                })}
+            }
+        }
+    }
+
+    fn expected_initial() -> Element {
+        rsx! {
+            div {
+                p { "a" }
+                span { "gone" }
+                p { "c" }
+            }
+        }
+    }
+
+    fn expected_updated() -> Element {
+        rsx! {
+            div {
+                em { "a" }
+                p { "c" }
+            }
+        }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    let mut oracle = RendererOracle::new();
+    oracle.rebuild(&mut dom);
+    oracle.assert_matches(expected_initial);
+
+    dom.mark_dirty(ScopeId::APP);
+    let summary = oracle.render(&mut dom);
+    oracle.assert_matches(expected_updated);
+    assert_eq!(summary.loads, 1);
+    assert_eq!(summary.removes, 2);
+}
+
+#[test]
+fn keyed_reorder_multiple_runs_with_empty_and_live_stable_anchors() {
+    // Old: [0(live), 1(live), 2(empty), 3(live), 4(empty), 5(live), 6(live), 7(empty)]
+    // New: [0(live, prefix stable), 6(moved), 2(empty, stable), 5(moved), 1(moved),
+    //       3(live, stable), 4(empty, stable), 8(new), 7(empty, stable)]
+    // Exercises:
+    // - run 1 spanning a DOM-empty stable child (key 2) and ending at live stable child (key 3)
+    // - run 2 trailing past DOM-empty stable children (keys 4 and 7) so it must scan backward past
+    //   empty key 4 to anchor after live key 3 (not the earlier live prefix key 0).
+    fn app() -> Element {
+        let items: &[(i32, bool)] = match generation() % 2 {
+            0 => &[
+                (0, true),
+                (1, true),
+                (2, false),
+                (3, true),
+                (4, false),
+                (5, true),
+                (6, true),
+                (7, false),
+            ],
+            1 => &[
+                (0, true),
+                (6, true),
+                (2, false),
+                (5, true),
+                (1, true),
+                (3, true),
+                (4, false),
+                (8, true),
+                (7, false),
+            ],
+            _ => unreachable!(),
+        };
+
+        rsx! {
+            div {
+                "before"
+                for (k, live) in items.iter().copied() {
+                    Fragment { key: "{k}",
+                        if live {
+                            span { id: "{k}", "{k}" }
+                        }
+                    }
+                }
+                "after"
+            }
+        }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    let mut oracle = RendererOracle::new();
+    oracle.rebuild(&mut dom);
+    oracle.assert_matches_vdom(&dom);
+
+    dom.mark_dirty(ScopeId::APP);
+    let summary = oracle.render(&mut dom);
+    oracle.assert_matches_vdom(&dom);
+    assert_eq!(summary.loads, 1);
+    assert_eq!(summary.removes, 0);
+}
+
+#[test]
+fn keyed_reorder_all_stable_children_empty_uses_fallback() {
+    // Stable LIS child (key 1) is DOM-empty, so the placed children (key 2, key 3) have neither a
+    // live following stable sibling nor a live preceding stable sibling and must use fallback_site.
+    fn app() -> Element {
+        let items: &[(i32, bool)] = match generation() % 2 {
+            0 => &[(1, false), (2, true)],
+            1 => &[(2, true), (1, false), (3, true)],
+            _ => unreachable!(),
+        };
+
+        rsx! {
+            div {
+                "before"
+                for (k, live) in items.iter().copied() {
+                    Fragment { key: "{k}",
+                        if live {
+                            span { id: "{k}", "{k}" }
+                        }
+                    }
+                }
+                "after"
+            }
+        }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    let mut oracle = RendererOracle::new();
+    oracle.rebuild(&mut dom);
+    oracle.assert_matches_vdom(&dom);
+
+    dom.mark_dirty(ScopeId::APP);
+    oracle.render(&mut dom);
+    oracle.assert_matches_vdom(&dom);
+}
+
 fn rebuild(
     app: fn() -> Element,
     expected_order: &[i32],
