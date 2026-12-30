@@ -23,20 +23,19 @@ pub(crate) enum AndroidHost {
         /// The `androidx.games:games-activity` version matching the crate's C++ sources.
         version: String,
     },
-    /// An activity containing a `WinitView`, driven by `winit-android-view`.
-    WinitView,
+    /// An activity containing a `RustView`, implemented by `winit-android-view` or by the app.
+    RustView,
 }
 
 const TAO: &str = "tao";
 const ANDROID_ACTIVITY: &str = "android-activity";
 const WINIT_ANDROID_VIEW: &str = "winit-android-view";
+/// This needs the Java library from its repository. It isn't a host crate, because an app can use it
+/// for some of its views in an activity that another crate owns.
 const ANDROID_VIEW: &str = "android-view";
 
 /// Crates that own the app's activity.
 const HOST_CRATES: [&str; 3] = [TAO, ANDROID_ACTIVITY, WINIT_ANDROID_VIEW];
-/// Crates that need a Java library from the same repository. `android-view` isn't a host, because
-/// its `RustView` is abstract: the app or another crate has to subclass it.
-const JAVA_LIBRARY_CRATES: [&str; 2] = [WINIT_ANDROID_VIEW, ANDROID_VIEW];
 
 /// The host and view crates that were compiled in a build, by name. If there are several versions of
 /// a crate, only the newest is kept.
@@ -58,7 +57,7 @@ impl ActiveAndroidHosts {
         let id = Kid::from(PackageId {
             repr: artifact.package_id.repr.clone(),
         });
-        if !HOST_CRATES.contains(&id.name()) && !JAVA_LIBRARY_CRATES.contains(&id.name()) {
+        if !HOST_CRATES.contains(&id.name()) && id.name() != ANDROID_VIEW {
             return;
         }
         let Ok(version) = Version::parse(id.version()) else {
@@ -83,13 +82,10 @@ impl ActiveAndroidHosts {
     /// Work out which activity to generate.
     pub(crate) fn detect(&self, renderer: Option<Renderer>) -> Result<AndroidHost> {
         let Some(host) = self.select(renderer)? else {
-            if self.0.contains_key(ANDROID_VIEW) {
-                bail!(
-                    "dx can't tell which `RustView` subclass to show. Set `android_main_activity` in \
-                    the [application] section of your Dioxus.toml to provide an activity."
-                );
-            }
-            return Ok(AndroidHost::Wry);
+            return Ok(match self.0.contains_key(ANDROID_VIEW) {
+                true => AndroidHost::RustView,
+                false => AndroidHost::Wry,
+            });
         };
 
         match host.name.as_str() {
@@ -98,7 +94,7 @@ impl ActiveAndroidHosts {
                 Some(version) => AndroidHost::GameActivity { version },
                 None => AndroidHost::NativeActivity,
             }),
-            _ => Ok(AndroidHost::WinitView),
+            _ => Ok(AndroidHost::RustView),
         }
     }
 
@@ -110,22 +106,20 @@ impl ActiveAndroidHosts {
         }
     }
 
-    /// The JitPack modules containing the Java half of the active view crates, at the commits that
-    /// `Cargo.lock` resolved. An entry is an error if its crate isn't a git dependency on GitHub.
-    pub(crate) fn java_libraries(&self, lockfile: &str) -> Vec<Result<JitpackLibrary>> {
-        JAVA_LIBRARY_CRATES
-            .iter()
-            .filter_map(|name| self.0.get(*name))
+    /// The JitPack module containing the Java half of `android-view`, at the commit that `Cargo.lock`
+    /// resolved. This is an error if the crate is active but isn't a git dependency on GitHub.
+    pub(crate) fn rust_view_library(&self, lockfile: &str) -> Result<Option<JitpackLibrary>> {
+        self.0
+            .get(ANDROID_VIEW)
             .map(|krate| {
                 krate.jitpack_library(lockfile).with_context(|| {
                     format!(
-                        "Can't add the Java library for `{}` automatically. Make sure that it's in \
-                        `gradle_dependencies` in the [android] section of your Dioxus.toml",
-                        krate.name
+                        "Can't add the Java library for `{ANDROID_VIEW}` automatically. Make sure that \
+                        it's in `gradle_dependencies` in the [android] section of your Dioxus.toml"
                     )
                 })
             })
-            .collect()
+            .transpose()
     }
 
     /// Choose the crate that owns the activity, using an explicitly requested renderer to settle ties.
@@ -277,7 +271,7 @@ mod tests {
     fn hosts(crates: &[(&str, &str, &[&str])]) -> ActiveAndroidHosts {
         let mut hosts = ActiveAndroidHosts::default();
         for (name, version, features) in crates {
-            let source = match JAVA_LIBRARY_CRATES.contains(name) {
+            let source = match *name == ANDROID_VIEW {
                 true => "git+https://github.com/owner/repo.git?branch=main",
                 false => "registry+https://github.com/rust-lang/crates.io-index",
             };
@@ -360,7 +354,7 @@ mod tests {
     #[test]
     fn view_crates() {
         let view = ("android-view", "0.1.0", &[][..]);
-        assert!(hosts(&[view]).detect(None).is_err());
+        assert_eq!(hosts(&[view]).detect(None).unwrap(), AndroidHost::RustView);
         assert_eq!(
             hosts(&[view, ("tao", "0.37.1", &[])]).detect(None).unwrap(),
             AndroidHost::Wry
@@ -369,7 +363,7 @@ mod tests {
             hosts(&[view, ("winit-android-view", "0.1.0", &[])])
                 .detect(None)
                 .unwrap(),
-            AndroidHost::WinitView
+            AndroidHost::RustView
         );
     }
 
@@ -383,15 +377,14 @@ mod tests {
             )
         };
 
-        let libraries = hosts.java_libraries(&lockfile("?branch=main"));
         assert_eq!(
-            libraries[0].as_ref().unwrap(),
-            &JitpackLibrary {
+            hosts.rust_view_library(&lockfile("?branch=main")).unwrap(),
+            Some(JitpackLibrary {
                 module: "com.github.owner:repo".to_string(),
                 version: "681141c669".to_string(),
-            }
+            })
         );
-        assert!(hosts.java_libraries(&lockfile("?branch=other"))[0].is_err());
+        assert!(hosts.rust_view_library(&lockfile("?branch=other")).is_err());
     }
 
     #[test]

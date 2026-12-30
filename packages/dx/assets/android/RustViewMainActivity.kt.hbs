@@ -3,7 +3,7 @@ package dev.dioxus.main
 import android.app.Activity
 import android.os.Bundle
 import android.widget.FrameLayout
-import dev.dioxus.windo.WinitView
+import org.linebender.android.rustview.RustView
 
 typealias BuildConfig = {{application_id}}.BuildConfig
 
@@ -17,7 +17,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val view = WinitView(this)
+        val view = RustView(this)
         view.isFocusable = true
         view.isFocusableInTouchMode = true
 

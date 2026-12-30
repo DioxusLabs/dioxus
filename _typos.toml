@@ -10,8 +10,6 @@ seeked = "seeked"
 udid = "udid"
 # Part of Blitz's API
 unparented = "unparented"
-# https://github.com/DioxusLabs/windo
-windo = "windo"
 # bundle type / archive
 flate2="flate2"
 
