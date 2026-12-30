@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use dioxus_desktop::{DesktopContext, WindowConfig};
+use dioxus_desktop::{DesktopContext, WindowCloseBehaviour, WindowConfig};
 
 #[path = "./utils.rs"]
 mod utils;
@@ -51,7 +51,7 @@ fn app() -> Element {
         for id in windows() {
             Window {
                 key: "{id}",
-                config: hidden_window_config(),
+                config: hidden_window_config().with_close_behaviour(WindowCloseBehaviour::WindowRequestsClose),
                 onclose: move |_| {
                     windows.write().retain(|window_id| *window_id != id);
                     CLOSED_WINDOWS.write().push(id);

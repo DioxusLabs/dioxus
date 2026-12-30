@@ -1,6 +1,6 @@
 use crate::{
     Config, WindowConfig,
-    app::App,
+    app::{App, CloseRequestSource},
     ipc::{IpcMethod, UserWindowEvent},
 };
 use dioxus_vdom::*;
@@ -75,7 +75,9 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
             Event::WindowEvent {
                 event, window_id, ..
             } => match event {
-                WindowEvent::CloseRequested => app.handle_close_requested(window_id),
+                WindowEvent::CloseRequested => {
+                    app.handle_close_requested(window_id, CloseRequestSource::Os)
+                }
                 WindowEvent::Destroyed { .. } => app.window_destroyed(window_id),
                 WindowEvent::Resized(new_size) => app.resize_window(window_id, new_size),
                 _ => {}
@@ -84,7 +86,9 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
             Event::UserEvent(event) => match event {
                 UserWindowEvent::Poll => app.poll_vdom(),
                 UserWindowEvent::NewWindow => app.handle_new_window(),
-                UserWindowEvent::RequestWindowClose(id) => app.handle_close_requested(id),
+                UserWindowEvent::RequestWindowClose(id) => {
+                    app.handle_close_requested(id, CloseRequestSource::Programmatic)
+                }
                 UserWindowEvent::DestroyWindow(id) => app.destroy_window(id),
                 UserWindowEvent::Shutdown => app.control_flow = tao::event_loop::ControlFlow::Exit,
 
