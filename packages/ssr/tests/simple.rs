@@ -20,6 +20,17 @@ fn simple() {
 }
 
 #[test]
+fn svg_aria_hidden() {
+    assert_eq!(
+        dioxus_ssr::render_element(rsx! {
+            svg { aria_hidden: "true" }
+            svg { aria_hidden: "false" }
+        }),
+        r#"<svg aria-hidden="true"></svg><svg aria-hidden="false"></svg>"#
+    );
+}
+
+#[test]
 fn lists() {
     assert_eq!(
         dioxus_ssr::render_element(rsx! {
