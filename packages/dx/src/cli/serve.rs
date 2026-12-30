@@ -54,7 +54,7 @@ pub(crate) struct ServeArgs {
     #[arg(long, default_missing_value="true", num_args=0..=1, short = 'i')]
     pub(crate) interactive: Option<bool>,
 
-    /// Enable Rust hot-patching instead of full rebuilds [default: false]
+    /// Enable Rust hot-patching instead of full rebuilds [default: true, except for release web builds]
     ///
     /// This is quite experimental and may lead to unexpected segfaults or crashes in development.
     #[arg(long, default_missing_value = "true", num_args=0..=1, alias = "hotpatch")]

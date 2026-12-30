@@ -183,11 +183,7 @@ impl AppServer {
             .flatten();
 
         let watch_fs = args.watch.unwrap_or(true);
-        let hotreload_mode = if args.hot_patch.unwrap_or(true) {
-            HotReloadMode::Hotpatch
-        } else {
-            HotReloadMode::RsxOnly
-        };
+        let hotreload_mode = initial_hotreload_mode(args.hot_patch, client.bundle, client.release);
 
         let client = AppBuilder::new(&client)?;
         let server = server.map(|server| AppBuilder::new(&server)).transpose()?;
@@ -2312,9 +2308,45 @@ fn analyze_dioxus_value(
     outcome
 }
 
+/// Pick the hotreload mode `dx serve` starts in.
+///
+/// Hot-patching is the default, except for release web builds. The web renderer only includes its
+/// devtools client with `debug_assertions`, so a release app has no way to receive a patch.
+fn initial_hotreload_mode(
+    hot_patch: Option<bool>,
+    bundle: BundleFormat,
+    release: bool,
+) -> HotReloadMode {
+    if hot_patch.unwrap_or(!(release && bundle == BundleFormat::Web)) {
+        HotReloadMode::Hotpatch
+    } else {
+        HotReloadMode::RsxOnly
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotpatching_is_not_the_default_for_release_web_builds() {
+        use BundleFormat::{MacOS, Web};
+        use HotReloadMode::{Hotpatch, RsxOnly};
+
+        for (hot_patch, bundle, release, expected) in [
+            (None, Web, true, RsxOnly),
+            (None, Web, false, Hotpatch),
+            (None, MacOS, true, Hotpatch),
+            (Some(true), Web, true, Hotpatch),
+            (Some(false), Web, false, RsxOnly),
+        ] {
+            let mode = initial_hotreload_mode(hot_patch, bundle, release);
+            assert!(
+                mode == expected,
+                "hot_patch={hot_patch:?} bundle={bundle:?} release={release}"
+            );
+        }
+    }
 
     fn parse(s: &str) -> toml::Value {
         toml::from_str(s).expect("valid toml")
