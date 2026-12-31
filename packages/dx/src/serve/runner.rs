@@ -477,11 +477,6 @@ impl AppServer {
                     continue;
                 };
 
-                let Ok(local_path) = path.strip_prefix(self.workspace.workspace_root()) else {
-                    tracing::debug!("Skipping file outside workspace dir: {:?}", path);
-                    continue;
-                };
-
                 // We assume we can parse the old file and the new file, ignoring untracked rust files
                 let old_syn = syn::parse_file(&cached_file.contents);
                 let new_syn = syn::parse_file(&new_contents);
@@ -509,11 +504,7 @@ impl AppServer {
                     };
 
                     // Format the template location, normalizing the path
-                    let file_name: String = local_path
-                        .components()
-                        .map(|c| c.as_os_str().to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join("/");
+                    let file_name = template_file_name(&self.workspace.workspace_root(), path);
 
                     // Returns a list of templates that are hotreloadable
                     let results = HotReloadResult::new::<HtmlCtx>(
@@ -602,21 +593,24 @@ impl AppServer {
                 }
             }
 
+            // Patches only recompile workspace members, so an edit to any other local crate would
+            // produce a patch without the change in it.
+            let needs_fat_rebuild = needs_deep_rebuild || self.has_non_member_changes(files);
+
             match self.hotreload_mode {
                 // In hotpatch, we can only issue patches if the original build completed.
-                // `force_full_rebuild` is set when a Cargo.toml / Dioxus.toml change rewires the
-                // dependency graph or build inputs — patch_rebuild can't handle that, so we go
-                // through the fat-rebuild path even when patches are otherwise available.
-                HotReloadMode::Hotpatch
-                    if needs_deep_rebuild || !self.has_hotpatchable_builds() =>
-                {
+                // `needs_fat_rebuild` is set when a Cargo.toml / Dioxus.toml change rewires the
+                // dependency graph or build inputs, or when a crate outside the workspace changed —
+                // patch_rebuild can't handle that, so we go through the fat-rebuild path even when
+                // patches are otherwise available.
+                HotReloadMode::Hotpatch if needs_fat_rebuild || !self.has_hotpatchable_builds() => {
                     self.client.start_rebuild(BuildMode::Fat, BuildId::PRIMARY);
                     if let Some(server) = self.server.as_mut() {
                         server.start_rebuild(BuildMode::Fat, BuildId::SECONDARY);
                     }
                     self.clear_hot_reload_changes();
                     self.clear_cached_rsx();
-                    if needs_deep_rebuild {
+                    if needs_fat_rebuild {
                         self.clear_patches();
                     }
                     server.send_reload_start().await;
@@ -668,11 +662,10 @@ impl AppServer {
 
             self.add_hot_reload_message(&msg);
 
-            let file = files[0].display().to_string();
-            let workspace_dir = self.client.build.workspace_dir().display().to_string();
-            let file = file
-                .trim_start_matches(&workspace_dir)
-                .trim_start_matches('/');
+            let file = files[0]
+                .strip_prefix(self.client.build.workspace_dir())
+                .unwrap_or(&files[0])
+                .display();
 
             // Only send a hotreload message for templates and assets - otherwise we'll just get a full rebuild
             //
@@ -1506,6 +1499,31 @@ impl AppServer {
         best_match.map(|(name, _)| name)
     }
 
+    /// Whether a local crate that isn't a workspace member, like a path dependency next to the
+    /// workspace, has changes that the running build doesn't contain.
+    ///
+    /// Besides `files`, this looks at earlier RSX edits that were only hot-reloaded: applying a
+    /// patch resets those templates to what was compiled.
+    fn has_non_member_changes(&self, files: &[PathBuf]) -> bool {
+        let members: HashSet<PathBuf> = self
+            .workspace
+            .krates
+            .workspace_members()
+            .filter_map(|member| match member {
+                krates::Node::Krate { krate, .. } => {
+                    Some(krate.manifest_path.parent()?.as_std_path().to_path_buf())
+                }
+                _ => None,
+            })
+            .collect();
+        let local_crates = self.all_watched_crates();
+
+        files
+            .iter()
+            .chain(hot_reloaded_files(&self.file_map))
+            .any(|file| is_in_non_member_crate(file, &local_crates, &members))
+    }
+
     /// Check if this is a fullstack build. This means that there is an additional build with the `server` platform.
     pub(crate) fn is_fullstack(&self) -> bool {
         self.fullstack
@@ -1812,6 +1830,43 @@ fn get_available_port(address: IpAddr, prefer: Option<u16>) -> Option<u16> {
     TcpListener::bind((address, 0))
         .and_then(|listener| listener.local_addr().map(|f| f.port()))
         .ok()
+}
+
+/// The path `file!()` expands to in `path`, normalized the way the `rsx!` macro does it.
+///
+/// Cargo passes rustc a path relative to the workspace root for path crates under it, and an
+/// absolute path for path crates elsewhere.
+fn template_file_name(workspace_root: &Path, path: &Path) -> String {
+    path.strip_prefix(workspace_root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace("\\\\", "/")
+        .replace('\\', "/")
+}
+
+/// Files whose latest contents were hot-reloaded but not compiled into the running build.
+fn hot_reloaded_files(file_map: &HashMap<PathBuf, CachedFile>) -> impl Iterator<Item = &PathBuf> {
+    file_map
+        .iter()
+        .filter(|(_, file)| {
+            file.most_recent
+                .as_ref()
+                .is_some_and(|recent| *recent != file.contents)
+        })
+        .map(|(path, _)| path)
+}
+
+/// Whether the innermost local crate that contains `file` is not a workspace member.
+fn is_in_non_member_crate(
+    file: &Path,
+    local_crates: &[PathBuf],
+    members: &HashSet<PathBuf>,
+) -> bool {
+    local_crates
+        .iter()
+        .filter(|dir| file.starts_with(dir))
+        .max_by_key(|dir| dir.components().count())
+        .is_some_and(|dir| !members.contains(dir))
 }
 
 fn create_notify_watcher(
@@ -3209,5 +3264,63 @@ version = "1"
         // Second analyze call against the *same* file content should be Ignore — the
         // snapshot was updated by the first call, so we don't loop on the same edit.
         assert_ignore(&diff_cargo_file(&mut snaps, &path, &ctx_dev_web()));
+    }
+
+    // ============================================================================
+    // Files outside the workspace
+    // ============================================================================
+
+    #[test]
+    fn template_file_name_is_relative_only_inside_the_workspace() {
+        let root = Path::new("/code/app");
+        let name = |path: &str| template_file_name(root, Path::new(path));
+
+        assert_eq!(name("/code/app/web/src/main.rs"), "web/src/main.rs");
+        assert_eq!(name("/code/shared/src/lib.rs"), "/code/shared/src/lib.rs");
+        // A sibling that only shares a name prefix with the workspace is still outside of it.
+        assert_eq!(name("/code/app-ui/src/lib.rs"), "/code/app-ui/src/lib.rs");
+        assert_eq!(
+            name(r"C:\code\shared\src\lib.rs"),
+            "C:/code/shared/src/lib.rs"
+        );
+        assert_eq!(name(r"\\server\ui\src\lib.rs"), "/server/ui/src/lib.rs");
+    }
+
+    #[test]
+    fn non_member_crate_is_found_by_innermost_crate() {
+        let local_crates = [
+            "/code/app",
+            "/code/app/web",
+            "/code/app/vendor/ui",
+            "/code/shared",
+        ]
+        .map(PathBuf::from);
+        let members = ["/code/app", "/code/app/web"].map(PathBuf::from).into();
+        let check = |path: &str| is_in_non_member_crate(Path::new(path), &local_crates, &members);
+
+        assert!(check("/code/shared/src/lib.rs"));
+        // Listed in the workspace's `exclude`, but inside the directory of a member.
+        assert!(check("/code/app/vendor/ui/src/lib.rs"));
+
+        assert!(!check("/code/app/src/main.rs"));
+        assert!(!check("/code/app/web/src/main.rs"));
+        assert!(!check("/code/shared-assets/main.css"));
+    }
+
+    #[test]
+    fn hot_reloaded_files_skips_files_without_pending_edits() {
+        let file = |most_recent: Option<&str>| CachedFile {
+            contents: "old".to_string(),
+            most_recent: most_recent.map(str::to_string),
+            templates: Default::default(),
+        };
+        let file_map = HashMap::from([
+            (PathBuf::from("untouched.rs"), file(None)),
+            (PathBuf::from("reverted.rs"), file(Some("old"))),
+            (PathBuf::from("edited.rs"), file(Some("new"))),
+        ]);
+
+        let files: Vec<_> = hot_reloaded_files(&file_map).collect();
+        assert_eq!(files, [Path::new("edited.rs")]);
     }
 }
