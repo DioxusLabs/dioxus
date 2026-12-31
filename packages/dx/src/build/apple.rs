@@ -43,6 +43,8 @@ use std::{
 use target_lexicon::{OperatingSystem, Triple};
 use tokio::process::Command;
 
+const SCENE_MANIFEST_KEY: &str = "UIApplicationSceneManifest";
+
 impl BuildRequest {
     /// Currently does nothing, but eventually we need to check that the mobile tooling is installed.
     ///
@@ -144,7 +146,11 @@ impl BuildRequest {
         Ok(())
     }
 
-    pub fn info_plist_contents(&self, bundle: BundleFormat) -> Result<String> {
+    pub fn info_plist_contents(
+        &self,
+        bundle: BundleFormat,
+        supports_ios_scenes: bool,
+    ) -> Result<String> {
         /// A permission entry for plist (key + description)
         #[derive(Serialize)]
         struct PlistPermission {
@@ -172,6 +178,8 @@ impl BuildRequest {
             pub url_schemes: Vec<String>,
             /// iOS UIBackgroundModes
             pub background_modes: Vec<String>,
+            /// Whether to declare a `UIApplicationSceneManifest` (iOS only)
+            pub scene_manifest: bool,
         }
 
         // Attempt to use the user's manually specified
@@ -237,6 +245,7 @@ impl BuildRequest {
                             minimum_system_version,
                             url_schemes: mapper.macos_url_schemes.clone(),
                             background_modes: Vec::new(), // macOS doesn't use UIBackgroundModes
+                            scene_manifest: false,
                         },
                     )
                     .map_err(|e| e.into())
@@ -256,6 +265,12 @@ impl BuildRequest {
                 let plist_entries = generate_plist_entries(&self.config.ios.plist);
                 let raw_plist = self.config.ios.raw.info_plist.clone().unwrap_or_default();
 
+                // Without a manifest, the safe area insets are not updated on rotation on iOS 26.
+                // Declaring it without support from the windowing library shows a blank screen.
+                let scene_manifest = supports_ios_scenes
+                    && !self.config.ios.plist.contains_key(SCENE_MANIFEST_KEY)
+                    && !raw_plist.contains(SCENE_MANIFEST_KEY);
+
                 handlebars::Handlebars::new()
                     .render_template(
                         include_str!("../../assets/ios/ios.plist.hbs"),
@@ -271,6 +286,7 @@ impl BuildRequest {
                             minimum_system_version: String::new(), // Not used for iOS
                             url_schemes: mapper.ios_url_schemes.clone(),
                             background_modes: mapper.ios_background_modes.clone(),
+                            scene_manifest,
                         },
                     )
                     .map_err(|e| e.into())

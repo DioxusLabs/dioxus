@@ -337,6 +337,8 @@ pub struct BuildArtifacts {
     pub(crate) depinfo: RustcDepInfo,
     pub(crate) build_id: BuildId,
     pub(crate) android_hosts: ActiveAndroidHosts,
+    /// Whether the app's windowing library supports UIKit's scene-based life cycle.
+    pub(crate) supports_ios_scenes: bool,
 }
 
 impl BuildRequest {
@@ -1066,6 +1068,8 @@ impl BuildRequest {
         let mut units_compiled = 0;
         let mut emitting_error = false;
         let mut android_hosts = ActiveAndroidHosts::default();
+        let mut uses_tao = false;
+        let mut uses_winit = false;
 
         loop {
             use cargo_metadata::Message;
@@ -1145,6 +1149,8 @@ impl BuildRequest {
                         artifact.fresh,
                     );
                     android_hosts.record(&artifact);
+                    uses_tao |= artifact.target.name == "tao";
+                    uses_winit |= artifact.target.name == "winit";
                     output_location = artifact.executable.map(Into::into);
                 }
 
@@ -1216,6 +1222,9 @@ impl BuildRequest {
             patch_cache: None,
             build_id: ctx.build_id,
             android_hosts,
+            // `winit` doesn't support scenes yet. Native apps can also compile `tao`, since `--ios`
+            // enables `dioxus/mobile`, but `dioxus::launch` prefers the native renderer.
+            supports_ios_scenes: uses_tao && !uses_winit,
         })
     }
 
@@ -2025,13 +2034,13 @@ impl BuildRequest {
         match self.bundle {
             BundleFormat::MacOS => {
                 let dest = self.root_dir().join("Contents").join("Info.plist");
-                let plist = self.info_plist_contents(self.bundle)?;
+                let plist = self.info_plist_contents(self.bundle, artifacts.supports_ios_scenes)?;
                 std::fs::write(dest, plist)?;
             }
 
             BundleFormat::Ios => {
                 let dest = self.root_dir().join("Info.plist");
-                let plist = self.info_plist_contents(self.bundle)?;
+                let plist = self.info_plist_contents(self.bundle, artifacts.supports_ios_scenes)?;
                 std::fs::write(dest, plist)?;
             }
 

@@ -86,6 +86,25 @@
 	</array>
 	{{/if}}
 
+	{{#if scene_manifest}}
+	<!-- Adopt the scene-based life cycle -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	{{/if}}
+
 	<!-- Additional plist entries from Dioxus.toml [ios.plist] section -->
 	{{{ plist_entries }}}
 
