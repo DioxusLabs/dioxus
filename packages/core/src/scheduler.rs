@@ -148,19 +148,29 @@ impl VirtualDom {
     /// Take the top task from the highest scope
     pub(crate) fn pop_task(&mut self) -> Option<Task> {
         let mut dirty_tasks = self.runtime.dirty_tasks.borrow_mut();
-        let tasks = dirty_tasks.first()?;
+        loop {
+            let tasks = dirty_tasks.first()?;
 
-        // The scope that owns the effect should still exist. We can't just ignore the task if the scope doesn't exist
-        // because the scope id may have been reallocated
-        debug_assert!(self.scopes.contains(tasks.order.id.0));
+            // The scope that owns the effect should still exist. We can't just ignore the task if the scope doesn't exist
+            // because the scope id may have been reallocated
+            debug_assert!(self.scopes.contains(tasks.order.id.0));
 
-        let mut tasks = tasks.tasks_queued.borrow_mut();
-        let task = tasks.pop_front()?;
-        if tasks.is_empty() {
-            drop(tasks);
-            dirty_tasks.pop_first();
+            let mut tasks = tasks.tasks_queued.borrow_mut();
+            // A task cancelled while queued is removed from its scope's queue,
+            // which can leave an empty entry behind. Drop empty entries and
+            // keep looking instead of returning `None` while `dirty_tasks`
+            // is still non-empty (which made `poll_tasks` loop forever).
+            let Some(task) = tasks.pop_front() else {
+                drop(tasks);
+                dirty_tasks.pop_first();
+                continue;
+            };
+            if tasks.is_empty() {
+                drop(tasks);
+                dirty_tasks.pop_first();
+            }
+            return Some(task);
         }
-        Some(task)
     }
 
     /// Take any effects from the highest scope. This should only be called if there is no pending scope reruns or tasks

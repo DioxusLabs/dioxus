@@ -3,7 +3,7 @@
 use std::{sync::atomic::AtomicUsize, time::Duration};
 
 use dioxus::prelude::*;
-use dioxus_core::{generation, needs_update, spawn_forever};
+use dioxus_core::{generation, needs_update, spawn_forever, Task};
 
 async fn run_vdom(app: fn() -> Element) {
     let mut dom = VirtualDom::new(app);
@@ -126,4 +126,27 @@ async fn yield_now_works() {
     run_vdom(app).await;
 
     SEQUENCE.with(|s| assert_eq!(s.borrow().len(), 20));
+}
+
+/// Cancelling a task that is queued but not yet polled must not leave an
+/// empty dirty-tasks entry behind that makes `process_events` loop forever.
+#[test]
+fn cancelling_queued_task_does_not_hang_process_events() {
+    fn app() -> Element {
+        use_hook(|| {
+            let mut second = CopyValue::new(None::<Task>);
+            spawn(async move {
+                if let Some(task) = second.take() {
+                    task.cancel();
+                }
+            });
+            second.set(Some(spawn(std::future::pending())));
+        });
+        rsx!({})
+    }
+
+    let mut dom = VirtualDom::new(app);
+    dom.rebuild_in_place();
+    // Before the fix this never returned.
+    dom.process_events();
 }
