@@ -83,6 +83,42 @@ impl From<crate::BundleFormat> for BundlePlatform {
 }
 
 impl DioxusConfig {
+    /// These bundle inputs are otherwise resolved against the process working directory.
+    pub(crate) fn resolve_bundle_paths(&mut self, dir: &krates::Utf8Path) {
+        let bundle = &mut self.bundle;
+        let resolve = |path: &mut String| {
+            if !path.is_empty() {
+                *path = dir.join(path.as_str()).into_string();
+            }
+        };
+        for paths in [&mut bundle.resources, &mut bundle.external_bin]
+            .into_iter()
+            .flatten()
+        {
+            paths.iter_mut().for_each(resolve);
+        }
+        if let Some(macos) = &mut bundle.macos {
+            macos.frameworks.iter_mut().flatten().for_each(resolve);
+            if let Some(path) = &mut macos.entitlements {
+                resolve(path);
+            }
+        }
+        if let Some(path) = bundle
+            .deb
+            .as_mut()
+            .and_then(|deb| deb.desktop_template.as_mut())
+        {
+            *path = dir.as_std_path().join(&*path);
+        }
+        if let Some(path) = bundle
+            .windows
+            .as_mut()
+            .and_then(|windows| windows.icon_path.as_mut())
+        {
+            *path = dir.as_std_path().join(&*path);
+        }
+    }
+
     /// Get the resolved bundle identifier for a specific platform.
     /// Platform-specific identifiers override the base bundle identifier.
     pub fn resolved_identifier(&self, platform: BundlePlatform) -> Option<&str> {
@@ -157,6 +193,51 @@ impl Default for DioxusConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_bundle_inputs_resolve_from_the_selected_package() {
+        let mut config: DioxusConfig = toml::from_str(
+            r#"
+            [bundle]
+            resources = ["data.txt"]
+            external_bin = ["bin/helper"]
+            [bundle.deb]
+            desktop_template = "app.desktop"
+            [bundle.macos]
+            entitlements = "permissions.plist"
+            frameworks = ["App.framework"]
+            [bundle.windows]
+            icon_path = "app.ico"
+        "#,
+        )
+        .unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = krates::Utf8Path::from_path(temp.path()).unwrap();
+        config.resolve_bundle_paths(dir);
+        let bundle = config.bundle;
+        assert_eq!(bundle.resources.unwrap()[0], dir.join("data.txt").as_str());
+        assert_eq!(
+            bundle.external_bin.unwrap()[0],
+            dir.join("bin/helper").as_str()
+        );
+        let macos = bundle.macos.unwrap();
+        assert_eq!(
+            macos.entitlements.unwrap(),
+            dir.join("permissions.plist").as_str()
+        );
+        assert_eq!(
+            macos.frameworks.unwrap()[0],
+            dir.join("App.framework").as_str()
+        );
+        assert_eq!(
+            bundle.deb.unwrap().desktop_template.unwrap(),
+            temp.path().join("app.desktop")
+        );
+        assert_eq!(
+            bundle.windows.unwrap().icon_path.unwrap(),
+            temp.path().join("app.ico")
+        );
+    }
 
     #[test]
     fn static_dir_defaults_to_public() {

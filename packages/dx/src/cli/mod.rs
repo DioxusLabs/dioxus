@@ -54,6 +54,29 @@ pub(crate) struct Cli {
     pub(crate) verbosity: Verbosity,
 }
 
+impl Cli {
+    pub(crate) fn validate_manifest_path(&self) -> Result<(), clap::Error> {
+        if self.verbosity.manifest_path.is_some()
+            && !matches!(
+                self.action,
+                Commands::Build(_)
+                    | Commands::Bundle(_)
+                    | Commands::Check(_)
+                    | Commands::Print(_)
+                    | Commands::Run(_)
+                    | Commands::Serve(_)
+                    | Commands::Tools(BuildTools::HotpatchTip(_))
+            )
+        {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                "--manifest-path is not supported by this command\n",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Commands {
     /// Create a new Dioxus project.
@@ -176,4 +199,38 @@ pub mod styles {
     pub(crate) const LINK_STYLE: Style = AnsiColor::Blue.on_default();
     pub(crate) const ERROR_STYLE: Style = AnsiColor::Red.on_default();
     pub(crate) const HINT_STYLE: Style = clap::builder::styling::Ansi256Color(244).on_default();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_path_is_global_for_build_commands() {
+        let cli =
+            Cli::try_parse_from(["dx", "--manifest-path", "app/Cargo.toml", "build"]).unwrap();
+        cli.validate_manifest_path().unwrap();
+        assert_eq!(cli.verbosity.manifest_path, Some("app/Cargo.toml".into()));
+    }
+
+    #[test]
+    fn commands_using_the_callers_directory_reject_manifest_path() {
+        for args in [
+            &["fmt", "--check"][..],
+            &["components", "add", "button"],
+            &["config", "init", "app"],
+        ] {
+            let cli = Cli::try_parse_from(
+                ["dx"]
+                    .into_iter()
+                    .chain(args.iter().copied())
+                    .chain(["--manifest-path", "app/Cargo.toml"]),
+            )
+            .unwrap();
+            assert_eq!(
+                cli.validate_manifest_path().unwrap_err().kind(),
+                clap::error::ErrorKind::ArgumentConflict
+            );
+        }
+    }
 }

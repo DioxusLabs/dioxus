@@ -30,7 +30,7 @@ use std::{
     convert::Infallible,
     fs, io,
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, RwLock},
     time::Duration,
 };
@@ -111,6 +111,7 @@ impl WebServer {
         // And finally, start the server mainloop
         tokio::spawn(devserver_mainloop(
             runner.client().build.config.web.https.clone(),
+            runner.client().build.config_dir(),
             listener,
             router,
         ));
@@ -446,6 +447,7 @@ fn resolve_local_ip() -> Option<IpAddr> {
 
 async fn devserver_mainloop(
     https_cfg: WebHttpsConfig,
+    config_dir: PathBuf,
     listener: TcpListener,
     router: Router,
 ) -> Result<()> {
@@ -464,7 +466,7 @@ async fn devserver_mainloop(
 
     // If we're using rustls, we need to install the provider, get the cert/key paths, and then set up rustls
     crate::http_client::install_crypto_provider();
-    let (cert_path, key_path) = get_rustls(&https_cfg).await?;
+    let (cert_path, key_path) = get_rustls(&https_cfg, &config_dir).await?;
     let rustls = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert_path, key_path).await?;
 
     axum_server::from_tcp_rustls(listener, rustls)?
@@ -674,12 +676,10 @@ pub(crate) fn insert_no_cache_headers(headers: &mut HeaderMap) {
     headers.insert(EXPIRES, HeaderValue::from_static("0"));
 }
 
-async fn get_rustls(web_config: &WebHttpsConfig) -> Result<(String, String)> {
-    // If we're not using mkcert, just use the cert/key paths given to use in the config
+async fn get_rustls(web_config: &WebHttpsConfig, dir: &Path) -> Result<(PathBuf, PathBuf)> {
     if !web_config.mkcert.unwrap_or(false) {
-        if let (Some(key), Some(cert)) = (web_config.key_path.clone(), web_config.cert_path.clone())
-        {
-            return Ok((cert, key));
+        if let (Some(key), Some(cert)) = (&web_config.key_path, &web_config.cert_path) {
+            return Ok((dir.join(cert), dir.join(key)));
         } else {
             bail!("https is enabled but cert or key path is missing");
         }
@@ -689,28 +689,22 @@ async fn get_rustls(web_config: &WebHttpsConfig) -> Result<(String, String)> {
     const DEFAULT_CERT_PATH: &str = "ssl/cert.pem";
 
     // Get paths to store certs, otherwise use ssl/item.pem
-    let key_path = web_config
-        .key_path
-        .clone()
-        .unwrap_or(DEFAULT_KEY_PATH.to_string());
-
-    let cert_path = web_config
-        .cert_path
-        .clone()
-        .unwrap_or(DEFAULT_CERT_PATH.to_string());
+    let key_path = web_config.key_path.as_deref().unwrap_or(DEFAULT_KEY_PATH);
+    let cert_path = web_config.cert_path.as_deref().unwrap_or(DEFAULT_CERT_PATH);
 
     // Create ssl directory if using defaults
-    if key_path == DEFAULT_KEY_PATH && cert_path == DEFAULT_CERT_PATH {
-        _ = fs::create_dir("ssl");
+    if key_path == DEFAULT_KEY_PATH || cert_path == DEFAULT_CERT_PATH {
+        fs::create_dir_all(dir.join("ssl"))?;
     }
 
     let cmd = Command::new("mkcert")
+        .current_dir(dir)
         .args([
             "-install",
             "-key-file",
-            &key_path,
+            key_path,
             "-cert-file",
-            &cert_path,
+            cert_path,
             "localhost",
             "::1",
             "127.0.0.1",
@@ -734,7 +728,21 @@ async fn get_rustls(web_config: &WebHttpsConfig) -> Result<(String, String)> {
         }
     }
 
-    Ok((cert_path, key_path))
+    Ok((dir.join(cert_path), dir.join(key_path)))
+}
+
+#[tokio::test]
+async fn https_paths_use_the_project_directory_and_preserve_absolute_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("app");
+    let key = temp.path().join("key.pem");
+    let config = WebHttpsConfig {
+        key_path: Some(key.to_str().unwrap().into()),
+        cert_path: Some("ssl/cert.pem".into()),
+        ..Default::default()
+    };
+    let paths = get_rustls(&config, &dir).await.unwrap();
+    assert_eq!(paths, (dir.join("ssl/cert.pem"), key));
 }
 
 /// Middleware that intercepts html requests if the status is "Building" and returns a loading page instead
