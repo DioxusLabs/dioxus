@@ -6,6 +6,7 @@ use crate::events::{
     NativeLoadData, NativePointerData, NativeResizeData, NativeScrollData, NativeSelectionData,
     NativeTouchData, NativeTransitionData, NativeWheelData, NodeHandle,
 };
+use crate::global_listeners::{EventListeners, GlobalListenersContext, NativeGlobalListeners};
 use crate::mutation_writer::DioxusState;
 use crate::qual_name;
 use blitz_dom::{
@@ -14,7 +15,9 @@ use blitz_dom::{
 };
 use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
 use blitz_traits::net::{Entry, EntryValue};
-use dioxus_html::{FormValue, PlatformEventData, set_event_converter};
+use dioxus_html::{
+    FormValue, GlobalEventInput, GlobalListeners, PlatformEventData, set_event_converter,
+};
 use dioxus_vdom::{ElementId, Event, VirtualDom};
 use futures_util::task::noop_waker;
 use std::cell::RefCell;
@@ -71,6 +74,7 @@ pub struct DioxusDocument {
     pub inner: Rc<RefCell<BaseDocument>>,
     pub vdom: VirtualDom,
     pub vdom_state: DioxusState,
+    global_listeners: Rc<NativeGlobalListeners>,
 
     #[allow(unused)]
     pub(crate) html_element_id: NodeId,
@@ -84,9 +88,14 @@ pub struct DioxusDocument {
 
 impl DioxusDocument {
     /// Create a new [`DioxusDocument`] from a [`VirtualDom`].
-    pub fn new(vdom: VirtualDom, mut config: DocumentConfig) -> Self {
+    pub fn new(mut vdom: VirtualDom, mut config: DocumentConfig) -> Self {
         // Only really needs to happen once
         set_event_converter(Box::new(NativeConverter {}));
+
+        let global_listeners = Rc::new(NativeGlobalListeners::default());
+        vdom.insert_any_root_context(Box::new(Rc::new(GlobalListenersContext(
+            global_listeners.clone(),
+        )) as Rc<dyn GlobalListeners>));
 
         config.base_url = Some(
             config
@@ -134,6 +143,7 @@ impl DioxusDocument {
         Self {
             vdom,
             vdom_state,
+            global_listeners,
             inner: Rc::new(RefCell::new(doc)),
             html_element_id,
             head_element_id,
@@ -269,6 +279,7 @@ impl Document for DioxusDocument {
         let handler = DioxusEventHandler {
             vdom: &mut self.vdom,
             vdom_state: &mut self.vdom_state,
+            global_listeners: &self.global_listeners,
         };
         let mut driver = EventDriver::new(&mut self.inner, handler);
         driver.handle_ui_event(event);
@@ -284,6 +295,7 @@ impl DioxusDocument {
         let handler = DioxusEventHandler {
             vdom: &mut self.vdom,
             vdom_state: &mut self.vdom_state,
+            global_listeners: &self.global_listeners,
         };
         EventDriver::new(&mut self.inner, handler).flush_pending_events();
         true
@@ -293,6 +305,34 @@ impl DioxusDocument {
 pub struct DioxusEventHandler<'v> {
     vdom: &'v mut VirtualDom,
     vdom_state: &'v mut DioxusState,
+    global_listeners: &'v NativeGlobalListeners,
+}
+
+/// Run the window and document listeners of one phase of an event.
+fn run_global_listeners(
+    listeners: &EventListeners,
+    capture: bool,
+    payload: &Rc<dyn Any>,
+    bubbles: bool,
+    event_state: &mut EventState,
+) {
+    // The window comes first on the way down and last on the way back up.
+    let targets = match capture {
+        true => [&listeners.window, &listeners.document],
+        false => [&listeners.document, &listeners.window],
+    };
+    for listener in targets.into_iter().flatten().flat_map(|list| list.iter()) {
+        if listener.options.capture != capture {
+            continue;
+        }
+        let result = (listener.callback)(GlobalEventInput {
+            payload: payload.clone(),
+            bubbles,
+        });
+        if result.prevent_default && !listener.options.passive {
+            event_state.prevent_default();
+        }
+    }
 }
 
 impl EventHandler for DioxusEventHandler<'_> {
@@ -307,7 +347,8 @@ impl EventHandler for DioxusEventHandler<'_> {
         // If this count is zero then we can skip handling that kind of event entirely.
         let event_kind_idx = event.data.discriminant() as usize;
         let event_kind_count = self.vdom_state.event_handler_counts[event_kind_idx];
-        if event_kind_count == 0 {
+        let global_listeners = self.global_listeners.listeners_for(event_kind_idx as u8);
+        if event_kind_count == 0 && global_listeners.is_empty() {
             return;
         }
 
@@ -461,26 +502,33 @@ impl EventHandler for DioxusEventHandler<'_> {
             return;
         };
 
+        let bubbles = event.bubbles;
+        run_global_listeners(&global_listeners, true, &event_data, bubbles, event_state);
+
         // Get dioxus vdom id for node
         let dioxus_id = chain
             .iter()
             .find_map(|node_id| doc.inner().get_node(*node_id).and_then(get_dioxus_id));
-        let Some(id) = dioxus_id else {
-            return;
-        };
+        if let Some(id) = dioxus_id.filter(|_| event_kind_count != 0) {
+            // Handle event in vdom
+            let dx_event = Event::new(event_data.clone(), bubbles);
+            self.vdom
+                .runtime()
+                .handle_event(event.name(), dx_event.clone(), id);
 
-        // Handle event in vdom
-        let dx_event = Event::new(event_data.clone(), event.bubbles);
-        self.vdom
-            .runtime()
-            .handle_event(event.name(), dx_event.clone(), id);
-
-        // Update event state
-        if !dx_event.default_action_enabled() {
-            event_state.prevent_default();
+            // Update event state
+            if !dx_event.default_action_enabled() {
+                event_state.prevent_default();
+            }
+            if !dx_event.propagates() {
+                event_state.stop_propagation();
+            }
         }
-        if !dx_event.propagates() {
-            event_state.stop_propagation();
+
+        // An event reaches the document and the window on the way back up only if it bubbles
+        // and no element handler stopped it.
+        if bubbles && !event_state.propagation_is_stopped() {
+            run_global_listeners(&global_listeners, false, &event_data, bubbles, event_state);
         }
     }
 }

@@ -4,7 +4,7 @@
 // provide since it doesn't have access to the dom.
 
 import { BaseInterpreter, NodeId } from "./core";
-import { SerializedEvent, serializeEvent, SerializedFileData, extractSerializedFormValues, SerializedFormObject } from "./serialize";
+import { SerializedEvent, serializeEvent, serializeMouseEvent, SerializedFileData, extractSerializedFormValues, SerializedFormObject } from "./serialize";
 
 // okay so, we've got this JSChannel thing from sledgehammer, implicitly imported into our scope
 // we want to extend it, and it technically extends base interpreter. To make typescript happy,
@@ -23,6 +23,9 @@ export class NativeInterpreter extends JSChannel_ {
   edits: WebSocket;
   baseUri: string;
   eventsPath: string;
+  private globalEventListeners = new Map<number, () => void>();
+  private cancelledClicks = new WeakSet<Event>();
+  private fileSelectionData = new WeakMap<Event, SerializedEvent>();
   headless: boolean;
   kickStylesheets: boolean;
   queuedBytes: ArrayBuffer[] = [];
@@ -71,83 +74,14 @@ export class NativeInterpreter extends JSChannel_ {
       false
     );
 
-    // attach a listener to the route that listens for clicks and prevents the default file dialog
     window.addEventListener("click", (event) => {
       const target = event.target;
-      if (
-        target instanceof HTMLInputElement &&
-        target.getAttribute("type") === "file"
-      ) {
-        // Send a message to the host to open the file dialog if the target is a file input and has a dioxus id attached to it
-        let target_id = getTargetId(target);
-        if (target_id !== null) {
-          // Handle file inputs specifically, since we want to get the real file inputs from the native
-          // dialog and then set the form inputs accordingly.
-          if (
-            target instanceof HTMLInputElement &&
-            target.getAttribute("type") === "file"
-          ) {
-            // Send a message to the host to open the file dialog if the target is a file input and has a dioxus id attached to it
-            event.preventDefault();
-
-            const contents = serializeEvent(event, target);
-
-            const target_name = target.getAttribute("name") || "";
-
-            let requestData = {
-              event: "change&input",
-              accept: target.getAttribute("accept"),
-              directory: target.getAttribute("webkitdirectory") === "true",
-              multiple: target.hasAttribute("multiple"),
-              target: target_id,
-              bubbles: event.bubbles,
-              target_name,
-              values: contents.values,
-            };
-
-            this.fetchAgainstHost("__file_dialog", requestData).then(response => response.json()).then(resp => {
-              const formObjects: SerializedFormObject[] = resp.values;
-
-              // Create a new DataTransfer to hold the files
-              const dataTransfer = new DataTransfer();
-
-              // We name the file the path, so we can just use the path as the name later on.
-              for (let formObject of formObjects) {
-                if (formObject.key == target_name && formObject.file != null) {
-                  const file = new File([], formObject.file.path, {
-                    type: formObject.file.content_type,
-                    lastModified: formObject.file.last_modified,
-                  });
-                  dataTransfer.items.add(file);
-                }
-              }
-
-              // Set the files on the input
-              target.files = dataTransfer.files;
-
-              let body = {
-                data: contents,
-                element: target_id,
-                bubbles: event.bubbles,
-              };
-
-              // And then dispatch the actual event against the dom
-              contents.values = formObjects;
-              this.sendSerializedEvent({
-                ...body,
-                name: "input",
-              });
-              this.sendSerializedEvent({
-                ...body,
-                name: "change",
-              });
-            });
-
-            return;
-          }
-
-        }
+      if (!(target instanceof HTMLInputElement) || target.getAttribute("type") !== "file") {
+        return;
       }
+      const target_id = getTargetId(target);
+      if (target_id === null) return;
+      this.queueFileDialog(event, target, target_id);
     });
 
 
@@ -159,6 +93,48 @@ export class NativeInterpreter extends JSChannel_ {
       this.handleEvent(event, event.type, event.bubbles);
 
     super.initialize(root, handler);
+  }
+
+  private queueFileDialog(event: Event, target: HTMLInputElement, target_id: NodeId) {
+    if (event.defaultPrevented) return;
+    const target_name = target.getAttribute("name") || "";
+    const requestData = {
+      event: "change&input",
+      accept: target.getAttribute("accept"),
+      directory: target.getAttribute("webkitdirectory") === "true",
+      multiple: target.hasAttribute("multiple"),
+      target: target_id,
+      bubbles: event.bubbles,
+      target_name,
+    };
+
+    this.deferClickAction(event, async () => {
+      if (!target.isConnected) return;
+      const contents = serializeEvent(event, target);
+      const response = await this.fetchAgainstHost("__file_dialog", { ...requestData, values: contents.values });
+      const { values: formObjects }: { values: SerializedFormObject[] } = await response.json();
+      const dataTransfer = new DataTransfer();
+
+      // Set the file names to their paths so the host can read them later.
+      for (let formObject of formObjects) {
+        if (formObject.key == target_name && formObject.file != null) {
+          const file = new File([], formObject.file.path, {
+            type: formObject.file.content_type,
+            lastModified: formObject.file.last_modified,
+          });
+          dataTransfer.items.add(file);
+        }
+      }
+      target.files = dataTransfer.files;
+
+      contents.values = formObjects;
+      for (const name of ["input", "change"]) {
+        const selection = new Event(name, { bubbles: true, composed: name === "input" });
+        this.fileSelectionData.set(selection, contents);
+        target.dispatchEvent(selection);
+        this.fileSelectionData.delete(selection);
+      }
+    });
   }
 
   fetchAgainstHost(path: string, data: { [key: string]: any }): Promise<Response> {
@@ -364,10 +340,48 @@ export class NativeInterpreter extends JSChannel_ {
     }
   }
 
+  // Flags are a bitset: 1 = window (else document), 2 = capture, 4 = passive.
+  addGlobalEventListener(id: number, name: string, flags: number) {
+    const onWindow = (flags & 1) !== 0;
+    const capture = (flags & 2) !== 0;
+    const passive = (flags & 4) !== 0;
+    const target: EventTarget = onWindow ? window : document;
+    const windowResize = onWindow && name === "resize";
+    const callback = (event: Event) => {
+      let data: SerializedEvent;
+      if (windowResize) {
+        if (event.target !== window) return;
+        data = { width: window.innerWidth, height: window.innerHeight };
+      } else if (name === "click") {
+        if (!(event instanceof MouseEvent)) return;
+        data = serializeMouseEvent(event);
+      } else {
+        data = this.fileSelectionData.get(event) ?? serializeEvent(event, event.target ?? target);
+      }
+      const result = handleVirtualdomEventSync(`${this.baseUri}/__global_events`, JSON.stringify({
+        id,
+        data,
+        bubbles: event.bubbles,
+      }));
+      if (result.preventDefault && event.cancelable && !passive) {
+        if (name === "click") this.cancelledClicks.add(event);
+        event.preventDefault();
+      }
+    };
+    this.removeGlobalEventListener(id);
+    target.addEventListener(name, callback, { capture, passive });
+    this.globalEventListeners.set(id, () => target.removeEventListener(name, callback, capture));
+  }
+
+  removeGlobalEventListener(id: number) {
+    this.globalEventListeners.get(id)?.();
+    this.globalEventListeners.delete(id);
+  }
+
   handleEvent(event: Event, name: string, bubbles: boolean) {
     const target = event.target!;
     const element = getTargetId(target)!;
-    const contents = serializeEvent(event, target);
+    const contents = this.fileSelectionData.get(event) ?? serializeEvent(event, target);
 
     // Handle the event on the virtualdom and then preventDefault if it also preventsDefault
     // Some listeners
@@ -429,15 +443,21 @@ export class NativeInterpreter extends JSChannel_ {
     }
 
     // If the target is an anchor tag, we want to intercept the click too, to prevent the browser from navigating
-    const a_element = Element.prototype.closest.call(target, "a");
-    if (a_element) {
-      event.preventDefault();
+    const anchor = Element.prototype.closest.call(target, "a");
+    if (!anchor) return;
+    const href = anchor.getAttribute("href");
+    this.deferClickAction(event, () => {
+      if (href) this.sendIpcMessage("browser_open", { href });
+    });
+  }
 
-      const href = a_element.getAttribute("href");
-      if (href !== "" && href !== null && href !== undefined) {
-        this.sendIpcMessage("browser_open", { href })
-      }
-    }
+  private deferClickAction(event: Event, action: () => void) {
+    if (event.defaultPrevented) return;
+    // Suppress the browser's action now; later Dioxus listeners can still veto the host action.
+    event.preventDefault();
+    setTimeout(() => {
+      if (!this.cancelledClicks.has(event)) action();
+    }, 0);
   }
 
   enqueueBytes(bytes: ArrayBuffer) {

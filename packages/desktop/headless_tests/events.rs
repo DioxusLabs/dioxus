@@ -42,6 +42,8 @@ fn app() -> Element {
             test_key_down_div {}
             test_key_up_div {}
             test_key_press_div {}
+            test_global_keydown {}
+            test_global_click_and_resize {}
             test_focus_in_div {}
             test_focus_out_div {}
             test_form_input {}
@@ -53,6 +55,249 @@ fn app() -> Element {
             test_before_input_composing {}
             test_before_input_contenteditable {}
             test_paste {}
+        }
+    }
+}
+
+fn test_global_keydown() -> Element {
+    use_hook(|| utils::EXPECTED_EVENTS.with_mut(|x| *x += 1));
+    let mut mounted = use_signal(|| false);
+    use_window_listener!(
+        keydown,
+        move |event| {
+            if event.key() == Key::Named(dioxus::html::NamedKey::Escape) {
+                event.prevent_default();
+            }
+        },
+        capture: true,
+    );
+    use_effect(move || {
+        if mounted() {
+            spawn(async move {
+                let dispatched: bool = document::eval(
+                    r#"
+                        // Listeners are attached through the edit stream, which is not
+                        // ordered relative to eval.
+                        while (window.interpreter.globalEventListeners.size === 0) {
+                            await new Promise((resolve) => setTimeout(resolve, 10));
+                        }
+                        return document.getElementById("global-keydown").dispatchEvent(
+                            new KeyboardEvent("keydown", {
+                                key: "Escape",
+                                bubbles: true,
+                                cancelable: true,
+                            })
+                        );
+                    "#,
+                )
+                .join()
+                .await
+                .unwrap();
+                assert!(
+                    !dispatched,
+                    "window listener did not cancel the keyboard event"
+                );
+                RECEIVED_EVENTS.with_mut(|x| *x += 1);
+            });
+        }
+    });
+    rsx! {
+        div { id: "global-keydown", onmounted: move |_| mounted.set(true) }
+    }
+}
+
+fn test_global_click_and_resize() -> Element {
+    use_hook(|| utils::EXPECTED_EVENTS.with_mut(|x| *x += 1));
+    let mut mounted = use_signal(|| false);
+    let mut viewport_events = use_signal(|| 0);
+    let mut viewport_width = use_signal(|| 0.0);
+    let file_events = use_signal(Vec::new);
+
+    let record_selection = |mut events: Signal<Vec<&'static str>>, source, event: FormEvent| {
+        if let Some(dioxus::html::FormValue::File(Some(file))) =
+            event.get_first("global-click-file")
+        {
+            assert_eq!(file.name(), "selection.jpg");
+            events.write().push(source);
+        }
+    };
+
+    use_window_listener!(
+        click,
+        move |event| {
+            if event.client_coordinates().x == 101.0 {
+                event.prevent_default();
+            }
+        },
+        capture: true,
+    );
+    use_document_listener!(click, move |event| {
+        if event.client_coordinates().x == 102.0 {
+            event.prevent_default();
+        }
+    });
+    use_window_listener!(click, move |event| {
+        if event.client_coordinates().x == 103.0 {
+            event.prevent_default();
+        }
+    });
+    use_window_listener!(
+        resize,
+        move |event| {
+            viewport_events += 1;
+            viewport_width.set(event.width());
+        },
+        capture: true,
+    );
+    use_document_listener!(
+        input,
+        move |event| record_selection(file_events, "document input", event),
+        capture: true,
+    );
+    use_window_listener!(change, move |event| {
+        record_selection(file_events, "window change", event);
+    });
+    use_effect(move || {
+        if mounted() {
+            spawn(async move {
+                let (failures, window_width): (Vec<String>, f64) = document::eval(
+                    r##"
+                        const interpreter = window.interpreter;
+                        const delay = () => new Promise(resolve => setTimeout(resolve, 10));
+                        for (let i = 0; i < 200 && interpreter.globalEventListeners.size < 7; i++) await delay();
+                        if (interpreter.globalEventListeners.size < 7) {
+                            return [["global listeners did not register"], window.innerWidth];
+                        }
+
+                        const failures = [];
+                        const calls = [];
+                        let fileRequest;
+                        const send = interpreter.sendIpcMessage;
+                        const fetch = interpreter.fetchAgainstHost;
+                        interpreter.sendIpcMessage = function(method, params) {
+                            if (method === "browser_open" && params.href === "#global-click-link") {
+                                calls.push(method);
+                            } else {
+                                return send.call(this, method, params);
+                            }
+                        };
+                        interpreter.fetchAgainstHost = function(path, data) {
+                            if (path === "__file_dialog" && data.target_name === "global-click-file") {
+                                calls.push(path);
+                                fileRequest = data;
+                                const values = data.accept === ".jpg" ? [{
+                                    key: data.target_name,
+                                    file: { path: "/selection.jpg", size: 42, last_modified: 0, content_type: "image/jpeg" },
+                                }] : [];
+                                return Promise.resolve(new Response(JSON.stringify({ values })));
+                            }
+                            return fetch.call(this, path, data);
+                        };
+                        try {
+                            for (const [id, action] of [
+                                ["global-click-link", "browser_open"],
+                                ["global-click-file", "__file_dialog"],
+                            ]) {
+                                const element = document.getElementById(id);
+                                for (const [clientX, phase] of [
+                                    [101, "window capture"],
+                                    [102, "document bubble"],
+                                    [103, "window bubble"],
+                                    [104, "uncancelled"],
+                                ]) {
+                                    calls.length = 0;
+                                    const result = element.dispatchEvent(new MouseEvent("click", {
+                                        bubbles: true, cancelable: true, clientX,
+                                    }));
+                                    await delay();
+                                    const expectedAction = phase === "uncancelled" ? action : "";
+                                    if (result !== false || calls.join(",") !== expectedAction) {
+                                        failures.push(`${action} ${phase}: dispatch returned ${result}, calls: ${calls}`);
+                                    }
+                                }
+                            }
+
+                            const file = document.getElementById("global-click-file");
+                            const clickFile = () => file.dispatchEvent(new MouseEvent("click", {
+                                bubbles: true, cancelable: true,
+                            }));
+                            file.accept = ".jpg";
+                            file.multiple = true;
+                            file.setAttribute("webkitdirectory", "true");
+                            window.addEventListener("click", () => {
+                                file.accept = ".txt";
+                                file.multiple = false;
+                                file.removeAttribute("webkitdirectory");
+                            }, { once: true });
+                            calls.length = 0;
+                            clickFile();
+                            await delay();
+                            if (calls.join(",") !== "__file_dialog" || fileRequest?.accept !== ".jpg"
+                                || !fileRequest.multiple || !fileRequest.directory) {
+                                failures.push("file dialog did not use click-time settings");
+                            }
+
+                            window.addEventListener("click", () => file.remove(), { once: true });
+                            calls.length = 0;
+                            clickFile();
+                            await delay();
+                            if (calls.length) failures.push("file dialog opened for a detached input");
+                        } finally {
+                            interpreter.sendIpcMessage = send;
+                            interpreter.fetchAgainstHost = fetch;
+                        }
+
+                        const form = document.createElement("form");
+                        form.innerHTML = '<input name="required" required><button type="button">Click</button>';
+                        let invalid = 0;
+                        let formData = 0;
+                        form.addEventListener("invalid", () => invalid++, true);
+                        form.addEventListener("formdata", () => formData++);
+                        // Leave the delegated element-event path out of this click.
+                        document.body.append(form);
+                        form.querySelector("button").click();
+                        form.remove();
+                        if (invalid || formData) failures.push(`global click serialized form data (${invalid}, ${formData})`);
+
+                        document.getElementById("global-click-link").dispatchEvent(new CustomEvent("resize"));
+                        window.dispatchEvent(new Event("resize"));
+                        return [failures, window.innerWidth];
+                    "##,
+                )
+                .join()
+                .await
+                .unwrap();
+                assert!(failures.is_empty(), "{}", failures.join("\n"));
+                assert_eq!(*viewport_events.peek(), 1, "only window resize should fire");
+                assert_eq!(*viewport_width.peek(), window_width);
+                assert_eq!(
+                    &*file_events.peek(),
+                    &[
+                        "document input",
+                        "element input",
+                        "element change",
+                        "window change"
+                    ]
+                );
+                RECEIVED_EVENTS.with_mut(|x| *x += 1);
+            });
+        }
+    });
+
+    rsx! {
+        a {
+            id: "global-click-link",
+            href: "#global-click-link",
+            onclick: |_| {},
+            onmounted: move |_| mounted.set(true),
+            "Link"
+        }
+        input {
+            id: "global-click-file",
+            r#type: "file",
+            name: "global-click-file",
+            oninput: move |event| record_selection(file_events, "element input", event),
+            onchange: move |event| record_selection(file_events, "element change", event),
         }
     }
 }

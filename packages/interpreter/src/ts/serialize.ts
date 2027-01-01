@@ -304,7 +304,7 @@ function serializeTouchList(touchList: TouchList) {
   return serializedTouches;
 }
 
-function serializeMouseEvent(event: MouseEvent): SerializedEvent {
+export function serializeMouseEvent(event: MouseEvent): SerializedEvent {
   return {
     alt_key: event.altKey,
     button: event.button,

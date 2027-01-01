@@ -2,6 +2,8 @@
 mod drag_and_drop;
 #[path = "events/event_queue.rs"]
 mod event_queue;
+#[path = "events/global_listeners.rs"]
+mod global_listeners;
 #[path = "events/native_wheel_data.rs"]
 mod native_wheel_data;
 #[path = "events/pointer_capture.rs"]
