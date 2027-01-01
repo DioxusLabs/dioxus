@@ -176,6 +176,8 @@ pub(crate) enum SupportedEditor {
     /// Visual Studio Code
     #[default]
     Vscode,
+    /// VSCodium
+    Vscodium,
     /// Cursor editor
     Cursor,
 }
