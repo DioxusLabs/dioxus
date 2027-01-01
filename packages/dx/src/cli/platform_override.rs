@@ -245,4 +245,75 @@ mod tests {
             "@server should override the platform"
         );
     }
+
+    #[test]
+    fn cli_parses_a_prebuilt_exe_per_platform_override() {
+        let cli = crate::Cli::try_parse_from([
+            "dx",
+            "bundle",
+            "--web",
+            "--release",
+            "@client",
+            "--prebuilt-exe",
+            "app.wasm",
+            "@server",
+            "--server",
+            "--prebuilt-exe",
+            "server",
+        ])
+        .expect("prebuilt executables should parse");
+
+        let crate::Commands::Bundle(mut bundle) = cli.action else {
+            panic!("expected bundle command");
+        };
+
+        bundle.args.inherit_prebuilt_platforms();
+        assert_eq!(
+            bundle
+                .args
+                .client
+                .as_ref()
+                .unwrap()
+                .build_arguments
+                .platform,
+            crate::Platform::Web
+        );
+        assert_eq!(
+            bundle
+                .args
+                .server
+                .as_ref()
+                .unwrap()
+                .build_arguments
+                .platform,
+            crate::Platform::Server
+        );
+        let prebuilt_exe = |args: Option<&crate::BuildArgs>| {
+            args.and_then(|args| args.build_arguments.prebuilt_exe.clone())
+        };
+        assert_eq!(prebuilt_exe(Some(&bundle.args.shared)), None);
+        assert_eq!(
+            prebuilt_exe(bundle.args.client.as_ref()),
+            Some("app.wasm".into())
+        );
+        assert_eq!(
+            prebuilt_exe(bundle.args.server.as_ref()),
+            Some("server".into())
+        );
+        assert!(bundle.args.server.unwrap().build_arguments.release);
+    }
+
+    #[tokio::test]
+    async fn serve_explains_how_to_disable_hot_patching_before_loading_metadata() {
+        let cli =
+            crate::Cli::try_parse_from(["dx", "serve", "@server", "--prebuilt-exe", "server"])
+                .unwrap();
+        let crate::Commands::Serve(args) = cli.action else {
+            panic!("expected serve command");
+        };
+        let Err(error) = crate::serve::AppServer::new(args).await else {
+            panic!("prebuilt serving should reject hot-patching");
+        };
+        assert!(error.to_string().contains("--hot-patch false"));
+    }
 }

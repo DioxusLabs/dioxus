@@ -38,8 +38,17 @@ impl Bundle {
     pub(crate) async fn bundle(mut self) -> Result<StructuredOutput> {
         tracing::info!("Bundling project...");
 
+        self.args.inherit_prebuilt_platforms();
         self.force_ios_bundle_device_target_if_needed()?;
         let BuildTargets { client, server } = self.args.into_targets().await?;
+        let inputs = std::iter::once(&client).chain(server.as_ref());
+        for input in inputs.clone() {
+            if input.artifact_source != crate::ArtifactSource::Cargo {
+                input
+                    .artifact_source
+                    .check_output_tree(&client.bundle_dir(client.bundle))?;
+            }
+        }
 
         let client_artifacts = AppBuilder::started(&client, BuildMode::Base, BuildId::PRIMARY)?
             .finish_build()
@@ -104,6 +113,11 @@ impl Bundle {
 
             for bundle_path in bundles.iter_mut() {
                 let destination = outdir.join(bundle_path.file_name().unwrap());
+                for input in inputs.clone() {
+                    input
+                        .artifact_source
+                        .check_bundle_copy(bundle_path, &destination)?;
+                }
 
                 tracing::debug!(
                     "Copying from {} to {}",

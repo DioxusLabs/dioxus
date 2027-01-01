@@ -32,6 +32,11 @@ pub struct HotpatchTip {
 
 impl HotpatchTip {
     pub async fn run(self) -> Result<StructuredOutput> {
+        if self.build_args.has_prebuilt() {
+            anyhow::bail!(
+                "Hot-patching requires dx to compile the app and cannot use --prebuilt-exe"
+            );
+        }
         let targets = self.build_args.into_targets().await?;
 
         let patch_server = self.patch_server.unwrap_or(false);

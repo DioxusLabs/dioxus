@@ -51,7 +51,7 @@ impl BuildRequest {
         // Wasm bindgen
         let krate_bindgen_version =
             self.workspace
-                .wasm_bindgen_version()
+                .wasm_bindgen_version()?
                 .ok_or(anyhow::anyhow!(
                     "failed to detect wasm-bindgen version, unable to proceed"
                 ))?;
@@ -85,7 +85,7 @@ impl BuildRequest {
         let should_bundle_split: bool = self.wasm_split;
         let bindgen_version = self
             .workspace
-            .wasm_bindgen_version()
+            .wasm_bindgen_version()?
             .expect("this should have been checked by tool verification");
 
         // Prepare any work dirs

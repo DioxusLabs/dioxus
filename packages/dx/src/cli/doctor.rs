@@ -31,7 +31,7 @@ impl Doctor {
         let mut wbg_version_msg = "automatically managed".to_string();
         let mut wasm_bindgen_location = "automatically managed".to_string();
         if let Ok(workspace) = Workspace::current().await {
-            let wbg_version = workspace.wasm_bindgen_version();
+            let wbg_version = workspace.wasm_bindgen_version()?;
             if let Some(vers) = &wbg_version {
                 wbg_version_msg = vers.to_string();
 
