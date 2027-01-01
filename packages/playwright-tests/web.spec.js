@@ -216,3 +216,22 @@ test("select multiple", async ({ page }) => {
   await dynamicSelect.selectOption(["1", "2"]);
   await expect(dynamicSelect).toHaveValues(["1", "2"]);
 });
+
+test("toggle event downcasts to ToggleEvent", async ({ page }) => {
+  await page.goto("http://localhost:9990");
+
+  const details = page.locator("details#toggle-details");
+  const state = page.locator("#toggle-state");
+  await expect(state).toHaveText("not toggled");
+
+  await details.locator("summary").click();
+  await expect(state).toHaveText("toggle: closed -> open");
+
+  // A plain Event must not reach a handler that expects a ToggleEvent.
+  await details.evaluate((el) => el.dispatchEvent(new Event("toggle")));
+  expect(await page.pageErrors()).toEqual([]);
+  await expect(state).toHaveText("toggle: closed -> open");
+
+  await details.locator("summary").click();
+  await expect(state).toHaveText("toggle: open -> closed");
+});

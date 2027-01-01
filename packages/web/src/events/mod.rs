@@ -149,7 +149,7 @@ macro_rules! with_web_event_converters {
             };
             convert_scroll_data(ScrollData) => web_sys::Event;
             convert_selection_data(SelectionData) => web_sys::Event;
-            convert_toggle_data(ToggleData) => web_sys::Event;
+            convert_toggle_data(ToggleData) => web_sys::ToggleEvent;
             convert_touch_data(TouchData) => web_sys::TouchEvent;
             convert_transition_data(TransitionData) => web_sys::TransitionEvent;
             convert_visible_data(VisibleData) => web_sys::CustomEvent => |event| {

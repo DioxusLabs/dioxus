@@ -1,6 +1,7 @@
 // This test is used by playwright configured in the root of the repo
 
 use dioxus::prelude::*;
+use dioxus::web::WebEventExt;
 use wasm_bindgen::prelude::*;
 
 fn app() -> Element {
@@ -66,6 +67,7 @@ fn app() -> Element {
         DocumentElements {}
         MergeStyles {}
         SelectMultiple {}
+        ToggleEvents {}
     }
 }
 
@@ -252,6 +254,27 @@ fn SelectMultiple() -> Element {
             option { label: "Value1", value: "1" }
             option { label: "Value2", value: "2" }
         }
+    }
+}
+
+// `ontoggle` should expose the browser's `ToggleEvent`.
+// Regression test for https://github.com/DioxusLabs/dioxus/issues/4474
+#[component]
+fn ToggleEvents() -> Element {
+    let mut state = use_signal(|| "not toggled".to_string());
+    rsx! {
+        details {
+            id: "toggle-details",
+            ontoggle: move |event| {
+                let name = event.as_web_event().type_();
+                state.set(match event.downcast::<web_sys::ToggleEvent>() {
+                    Some(event) => format!("{name}: {} -> {}", event.old_state(), event.new_state()),
+                    None => "not a ToggleEvent".to_string(),
+                });
+            },
+            summary { "Toggle" }
+        }
+        div { id: "toggle-state", "{state}" }
     }
 }
 
