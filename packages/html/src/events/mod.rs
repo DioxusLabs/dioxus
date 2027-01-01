@@ -109,11 +109,14 @@ where
     Data: for<'a> From<&'a PlatformEventData> + 'static,
 {
     fn into_platform_listener(self) -> ::dioxus_vdom::ListenerCallback<PlatformEventData> {
+        let options = self.options();
+        let listener = self.with_options(::dioxus_vdom::ListenerOptions::default());
         ::dioxus_vdom::ListenerCallback::new(
             move |event: ::dioxus_vdom::Event<PlatformEventData>| {
-                self.call(event.map(|data| Data::from(data)).into_any());
+                listener.call(event.map(|data| Data::from(data)).into_any());
             },
         )
+        .with_options(options)
     }
 }
 
@@ -138,9 +141,30 @@ pub(crate) fn event_attribute<Data, Marker>(
 where
     Data: for<'a> From<&'a PlatformEventData> + 'static,
 {
+    platform_listener_attribute(name, event_handler.into_platform_listener())
+}
+
+pub(crate) fn event_attribute_with_options<Data, Marker>(
+    name: &'static str,
+    options: ::dioxus_vdom::ListenerOptions,
+    event_handler: impl EventHandlerValue<Data, Marker>,
+) -> ::dioxus_vdom::Attribute
+where
+    Data: for<'a> From<&'a PlatformEventData> + 'static,
+{
+    platform_listener_attribute(
+        name,
+        event_handler.into_platform_listener().with_options(options),
+    )
+}
+
+fn platform_listener_attribute(
+    name: &'static str,
+    listener: ::dioxus_vdom::ListenerCallback<PlatformEventData>,
+) -> ::dioxus_vdom::Attribute {
     ::dioxus_vdom::Attribute::new(
         name,
-        ::dioxus_vdom::AttributeValue::Listener(event_handler.into_platform_listener().erase()),
+        ::dioxus_vdom::AttributeValue::Listener(listener.erase()),
         None,
         false,
     )

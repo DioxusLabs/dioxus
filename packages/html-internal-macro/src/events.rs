@@ -57,6 +57,9 @@ impl ToTokens for EventExtensions {
             // The explicit closure variant is called by the rsx codegen when it sees an inline
             // closure so the closure parameter has a known type without an annotation.
             let explicit_closure = format_ident!("{}_with_explicit_closure", name);
+            let with_options = format_ident!("{}_with_options", name);
+            let explicit_closure_with_options =
+                format_ident!("{}_with_explicit_closure_and_options", name);
 
             quote! {
                 #[doc = #name_doc]
@@ -92,6 +95,35 @@ impl ToTokens for EventExtensions {
                 {
                     #[allow(deprecated)]
                     self.#name(event_handler)
+                }
+
+                #(#attrs)*
+                #[doc(hidden)]
+                #[inline]
+                fn #with_options<__Marker>(
+                    self,
+                    options: ::dioxus_vdom::ListenerOptions,
+                    event_handler: impl super::EventHandlerValue<#data, __Marker>,
+                ) -> <Self as ::dioxus_vdom::view::AttributeBuilderTarget>::Output {
+                    ::dioxus_vdom::view::AttributeBuilderTarget::append_attribute(
+                        self,
+                        super::event_attribute_with_options::<#data, __Marker>(#on_name, options, event_handler),
+                    )
+                }
+
+                #(#attrs)*
+                #[doc(hidden)]
+                #[inline]
+                fn #explicit_closure_with_options<__Marker, __Return>(
+                    self,
+                    options: ::dioxus_vdom::ListenerOptions,
+                    event_handler: impl FnMut(::dioxus_vdom::Event<#data>) -> __Return + 'static,
+                ) -> <Self as ::dioxus_vdom::view::AttributeBuilderTarget>::Output
+                where
+                    __Return: ::dioxus_vdom::SpawnIfAsync<__Marker> + 'static,
+                {
+                    #[allow(deprecated)]
+                    self.#with_options(options, event_handler)
                 }
             }
         });

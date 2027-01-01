@@ -18,6 +18,21 @@ fn write_block_out() {
     test_case!("./srcless/asset.rsx");
 }
 
+#[test]
+fn writes_event_listener_modifiers() {
+    let parsed: CallBody = parse_quote! {
+        div {
+            onwheel: capture passive move |_| {},
+            onclick: capture handle_click,
+            onblur: passive,
+        }
+    };
+    let formatted = dioxus_autofmt::write_block_out(&parsed).unwrap();
+    assert!(formatted.contains("onwheel: passive capture move |_| {}"));
+    assert!(formatted.contains("onclick: capture handle_click"));
+    assert!(formatted.contains("onblur: passive,"));
+}
+
 fn works(parsed: CallBody, src: &str) {
     let block = dioxus_autofmt::write_block_out(&parsed).unwrap();
     let src = src

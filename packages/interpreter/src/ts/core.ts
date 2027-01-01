@@ -16,19 +16,11 @@ interface ListenerElement extends Element {
 type StackEntry = [Node, NodeId | null];
 
 export class BaseInterpreter {
-  // non bubbling events listen at the element the listener was created at
-  global: {
-    [key: string]: { active: number; callback: EventListener };
-  };
-  // bubbling events can listen at the root element
-  local: {
-    [key: string]: {
-      [key: string]: EventListener;
-    };
-  };
+  global: Map<string, { active: number; passive: number; callback: EventListener }>;
+  listeners: WeakMap<Element, Map<string, { name: string; flags: number; callback?: EventListener }>>;
 
   root: HTMLElement;
-  handler: EventListener;
+  handler: (event: Event, capture: boolean) => void;
   resizeObserver: ResizeObserver;
   intersectionObserver: IntersectionObserver;
 
@@ -40,9 +32,9 @@ export class BaseInterpreter {
 
   constructor() {}
 
-  initialize(root: HTMLElement, handler: EventListener | null = null) {
-    this.global = {};
-    this.local = {};
+  initialize(root: HTMLElement, handler: ((event: Event, capture: boolean) => void) | null = null) {
+    this.global = new Map();
+    this.listeners = new WeakMap();
     this.root = root;
 
     this.nodes = [root];
@@ -112,64 +104,90 @@ export class BaseInterpreter {
     }
   }
 
-  createListener(event_name: string, element: Element, bubbles: boolean) {
-    if (event_name == "resize") {
+  createListener(event_name: string, element: Element, flags: number) {
+    let listeners = this.listeners.get(element);
+    if (!listeners) this.listeners.set(element, (listeners = new Map()));
+    const key = `${event_name}:${flags}`;
+    if (listeners.has(key)) return;
+
+    if (event_name === "resize") {
       this.createResizeObserver(element);
-    } else if (event_name == "visible") {
+    } else if (event_name === "visible") {
       this.createIntersectionObserver(element);
     }
 
-    if (bubbles) {
-      if (this.global[event_name] === undefined) {
-        this.global[event_name] = { active: 1, callback: this.handler };
-        this.root.addEventListener(event_name, this.handler);
-      } else {
-        this.global[event_name].active++;
+    const bubbles = (flags & 1) !== 0;
+    const passive = (flags & 2) !== 0;
+    const capture = (flags & 4) !== 0;
+    let callback: EventListener | undefined;
+    if (bubbles || capture) {
+      // One root listener per phase preserves DOM phase ordering. It can be
+      // passive only if every Dioxus handler in that phase is passive.
+      const phase = `${event_name}:${capture}`;
+      let delegated = this.global.get(phase);
+      if (!delegated) {
+        delegated = { passive: 0, active: 0, callback: event => this.handler(event, capture) };
+        this.global.set(phase, delegated);
+      }
+      const previous = delegated.active + delegated.passive;
+      const wasPassive = delegated.active === 0;
+      if (passive) delegated.passive++;
+      else delegated.active++;
+      const isPassive = delegated.active === 0;
+      if (previous === 0 || wasPassive !== isPassive) {
+        if (previous !== 0) this.root.removeEventListener(event_name, delegated.callback, capture);
+        this.root.addEventListener(event_name, delegated.callback, { capture, passive: isPassive });
       }
     } else {
-      const id = element.getAttribute("data-dioxus-id");
-      if (!this.local[id]) {
-        this.local[id] = {};
-      }
-      element.addEventListener(event_name, this.handler);
+      callback = event => this.handler(event, false);
+      element.addEventListener(event_name, callback, { passive });
     }
+    listeners.set(key, { name: event_name, flags, callback });
   }
 
-  removeListener(element: Element, event_name: string, bubbles: boolean) {
-    if (event_name == "resize") {
+  removeListener(element: Element, event_name: string, flags: number) {
+    const listeners = this.listeners.get(element);
+    const key = `${event_name}:${flags}`;
+    const registered = listeners?.get(key);
+    if (!registered) return;
+    listeners!.delete(key);
+    if (!listeners!.size) this.listeners.delete(element);
+
+    if (event_name === "resize") {
       this.removeResizeObserver(element);
-    } else if (event_name == "visible") {
+    } else if (event_name === "visible") {
       this.removeIntersectionObserver(element);
-    } else if (bubbles) {
-      this.removeBubblingListener(event_name);
+    }
+
+    const capture = (flags & 4) !== 0;
+    const passive = (flags & 2) !== 0;
+    if (registered.callback) {
+      element.removeEventListener(event_name, registered.callback);
     } else {
-      this.removeNonBubblingListener(element, event_name);
+      const phase = `${event_name}:${capture}`;
+      const delegated = this.global.get(phase)!;
+      const wasPassive = delegated.active === 0;
+      if (passive) delegated.passive--;
+      else delegated.active--;
+      if (delegated.active + delegated.passive === 0) {
+        this.root.removeEventListener(event_name, delegated.callback, capture);
+        this.global.delete(phase);
+      } else if (!wasPassive && delegated.active === 0) {
+        this.root.removeEventListener(event_name, delegated.callback, capture);
+        this.root.addEventListener(event_name, delegated.callback, { capture, passive: true });
+      }
     }
   }
 
-  removeBubblingListener(event_name: string) {
-    this.global[event_name].active--;
-    if (this.global[event_name].active === 0) {
-      this.root.removeEventListener(
-        event_name,
-        this.global[event_name].callback,
-      );
-      delete this.global[event_name];
+  removeSubtreeListeners(node: Node) {
+    if (!(node instanceof Element)) return;
+    for (const element of [node, ...node.querySelectorAll("[data-dioxus-id]")]) {
+      const listeners = this.listeners.get(element);
+      if (!listeners) continue;
+      for (const { name, flags } of listeners.values()) {
+        this.removeListener(element, name, flags);
+      }
     }
-  }
-
-  removeNonBubblingListener(element: Element, event_name: string) {
-    const id = element.getAttribute("data-dioxus-id");
-    delete this.local[id][event_name];
-    if (Object.keys(this.local[id]).length === 0) {
-      delete this.local[id];
-    }
-    element.removeEventListener(event_name, this.handler);
-  }
-
-  removeAllNonBubblingListeners(element: Element) {
-    const id = element.getAttribute("data-dioxus-id");
-    delete this.local[id];
   }
 
   getNode(id: NodeId): Node {
@@ -185,12 +203,12 @@ export class BaseInterpreter {
   // Attach an event listener to a previously-bound node. Mirrors
   // `addTopEventListener`, but addresses the element by id rather than the
   // working stack, so the Rust hydration cursor can drive it directly.
-  setNodeListener(id: NodeId, event_name: string, bubbles: boolean) {
+  setNodeListener(id: NodeId, event_name: string, flags: number) {
     const node = this.nodes[id] as ListenerElement;
     if (node.listening) node.listening += 1;
     else node.listening = 1;
     node.setAttribute("data-dioxus-id", `${id}`);
-    this.createListener(event_name, node, bubbles);
+    this.createListener(event_name, node, flags);
   }
 
   pushRoot(node: Node) {
@@ -259,8 +277,7 @@ export class BaseInterpreter {
     const target = this.stack[targetIdx][0];
     const items = this.stack.splice(targetIdx + 1, many);
     this.stack.pop();
-    const real = target as ListenerElement;
-    if (real.listening) this.removeAllNonBubblingListeners(real);
+    this.removeSubtreeListeners(target);
     const parent = target.parentNode as Node;
     const next = target.nextSibling;
     (target as ChildNode).remove();
@@ -288,8 +305,8 @@ export class BaseInterpreter {
   removeTop() {
     const targetEntry = this.stack.pop();
     if (!targetEntry) return;
-    const node = targetEntry[0] as ListenerElement;
-    if (node.listening) this.removeAllNonBubblingListeners(node);
+    const node = targetEntry[0];
+    this.removeSubtreeListeners(node);
     (node as ChildNode).remove();
   }
 
@@ -330,16 +347,16 @@ export class BaseInterpreter {
     }
   }
 
-  addTopEventListener(event_name: string, bubbles: boolean) {
+  addTopEventListener(event_name: string, flags: number) {
     const node = this.stack[this.stack.length - 1][0] as ListenerElement;
     const id = this.currentTopId();
     if (node.listening) node.listening += 1;
     else node.listening = 1;
     node.setAttribute("data-dioxus-id", `${id}`);
-    this.createListener(event_name, node, bubbles);
+    this.createListener(event_name, node, flags);
   }
 
-  addTopForeignEventListener(event_name: string, bubbles: boolean) {
+  addTopForeignEventListener(event_name: string, flags: number) {
     const node = this.stack[this.stack.length - 1][0] as ListenerElement;
     const id = this.currentTopId();
     if (node.listening) node.listening += 1;
@@ -352,18 +369,18 @@ export class BaseInterpreter {
           name: event_name,
           element: id,
           data: null,
-          bubbles,
+          bubbles: false,
         }),
       );
     } else {
-      this.createListener(event_name, node, bubbles);
+      this.createListener(event_name, node, flags);
     }
   }
 
-  removeTopEventListener(event_name: string, bubbles: boolean) {
+  removeTopEventListener(event_name: string, flags: number) {
     const node = this.stack[this.stack.length - 1][0] as ListenerElement;
     node.listening = (node.listening ?? 1) - 1;
-    this.removeListener(node, event_name, bubbles);
+    this.removeListener(node, event_name, flags);
     if (node.listening <= 0) {
       node.removeAttribute("data-dioxus-id");
     }

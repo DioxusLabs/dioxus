@@ -24,6 +24,12 @@ pub mod unified_bindings;
 #[cfg(feature = "sledgehammer")]
 pub use unified_bindings::*;
 
+/// Encode event propagation and listener options for the interpreter protocol.
+#[cfg(feature = "sledgehammer")]
+pub fn listener_flags(bubbles: bool, passive: bool, capture: bool) -> u8 {
+    u8::from(bubbles) | (u8::from(passive) << 1) | (u8::from(capture) << 2)
+}
+
 // Common bindings for minimal usage.
 #[cfg(all(feature = "minimal_bindings", feature = "webonly"))]
 pub mod minimal_bindings {

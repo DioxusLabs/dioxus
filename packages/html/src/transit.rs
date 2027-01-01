@@ -10,6 +10,10 @@ pub struct HtmlEvent {
     pub element: ElementId,
     pub name: String,
     pub bubbles: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<bool>,
+    #[serde(rename = "defaultPrevented", skip_serializing_if = "Option::is_none")]
+    pub default_prevented: Option<bool>,
     pub data: EventData,
 }
 
@@ -24,6 +28,9 @@ impl<'de> Deserialize<'de> for HtmlEvent {
             element: ElementId,
             name: String,
             bubbles: bool,
+            capture: Option<bool>,
+            #[serde(rename = "defaultPrevented")]
+            default_prevented: Option<bool>,
             data: serde_json::Value,
         }
 
@@ -31,6 +38,8 @@ impl<'de> Deserialize<'de> for HtmlEvent {
             element,
             name,
             bubbles,
+            capture,
+            default_prevented,
             data,
         } = Inner::deserialize(deserializer)?;
 
@@ -46,6 +55,8 @@ impl<'de> Deserialize<'de> for HtmlEvent {
             data,
             element,
             bubbles,
+            capture,
+            default_prevented,
             name,
         })
     }
@@ -222,6 +233,8 @@ fn test_back_and_forth() {
         data: EventData::Mouse(SerializedMouseData::default()),
         name: "click".to_string(),
         bubbles: true,
+        capture: None,
+        default_prevented: None,
     };
 
     println!("{}", serde_json::to_string_pretty(&data).unwrap());

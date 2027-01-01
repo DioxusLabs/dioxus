@@ -304,7 +304,7 @@ fn has_click_listener(mutations: &Mutations, id: ElementId) -> bool {
     mutations.edits.windows(2).any(|window| {
         matches!(
             (&window[0], &window[1]),
-            (Mutation::PushId { id: listener_id }, Mutation::NewEventListener { name })
+            (Mutation::PushId { id: listener_id }, Mutation::NewEventListener { name, .. })
                 if *name == "click" && *listener_id == id
         )
     })
@@ -315,7 +315,9 @@ fn first_click_listener(mutations: &Mutations) -> ElementId {
         .edits
         .windows(2)
         .find_map(|window| match (&window[0], &window[1]) {
-            (Mutation::PushId { id }, Mutation::NewEventListener { name }) if *name == "click" => {
+            (Mutation::PushId { id }, Mutation::NewEventListener { name, .. })
+                if *name == "click" =>
+            {
                 Some(*id)
             }
             _ => None,

@@ -1,6 +1,6 @@
-use crate::unified_bindings::Interpreter as Channel;
+use crate::{listener_flags, unified_bindings::Interpreter as Channel};
 use dioxus_html::event_bubbles;
-use dioxus_vdom::WriteMutations;
+use dioxus_vdom::{ListenerOptions, WriteMutations};
 
 /// The state needed to apply mutations to a channel. This state should be kept across all mutations for the app
 #[derive(Default)]
@@ -104,16 +104,20 @@ impl WriteMutations for MutationState {
         self.channel.set_top_text(value);
     }
 
-    fn add_event_listener(&mut self, name: &str) {
+    fn add_event_listener(&mut self, name: &str, options: ListenerOptions) {
         // note that we use the foreign event listener here instead of the native one
         // the native method assumes we have direct access to the dom, which we don't.
-        self.channel
-            .foreign_top_event_listener(name, event_bubbles(name) as u8);
+        self.channel.foreign_top_event_listener(
+            name,
+            listener_flags(event_bubbles(name), options.passive, options.capture),
+        );
     }
 
-    fn remove_event_listener(&mut self, name: &str) {
-        self.channel
-            .remove_top_event_listener(name, event_bubbles(name) as u8);
+    fn remove_event_listener(&mut self, name: &str, options: ListenerOptions) {
+        self.channel.remove_top_event_listener(
+            name,
+            listener_flags(event_bubbles(name), options.passive, options.capture),
+        );
     }
 
     fn remove(&mut self) {

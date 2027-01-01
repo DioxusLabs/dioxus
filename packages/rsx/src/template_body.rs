@@ -508,13 +508,13 @@ impl ViewBuilder {
     fn dynamic_builder_attr(&mut self, attr: &Attribute, method: Ident) -> TokenStream2 {
         self.track_dynamic_attr(attr);
         let attr_value = &attr.value;
-        let method = if attr.name.is_likely_event() {
-            event_handler_method(&method, attr_value)
+        let (method, options) = if attr.name.is_likely_event() {
+            attr.event_handler_call(&method)
         } else {
-            method
+            (method, None)
         };
         let value = quote! { #attr_value };
-        quote! { .#method(#value) }
+        quote! { .#method(#options #value) }
     }
 
     fn track_dynamic_attr(&mut self, attr: &Attribute) {

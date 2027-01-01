@@ -24,11 +24,13 @@ pub struct Event<T: 'static + ?Sized> {
     /// The data associated with this event
     pub data: Rc<T>,
     pub(crate) metadata: Rc<RefCell<EventMetadata>>,
+    passive: bool,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct EventMetadata {
     pub(crate) propagates: bool,
+    pub(crate) propagation_stopped: bool,
     pub(crate) prevent_default: bool,
 }
 
@@ -39,8 +41,10 @@ impl<T: ?Sized + 'static> Event<T> {
             data,
             metadata: Rc::new(RefCell::new(EventMetadata {
                 propagates,
+                propagation_stopped: false,
                 prevent_default: false,
             })),
+            passive: false,
         }
     }
 }
@@ -65,6 +69,7 @@ impl<T: ?Sized> Event<T> {
         Event {
             data: Rc::new(f(&self.data)),
             metadata: self.metadata.clone(),
+            passive: self.passive,
         }
     }
 
@@ -76,6 +81,7 @@ impl<T: ?Sized> Event<T> {
         Event {
             data: self.data as Rc<dyn Any>,
             metadata: self.metadata,
+            passive: self.passive,
         }
     }
 
@@ -96,7 +102,7 @@ impl<T: ?Sized> Event<T> {
     /// ```
     #[deprecated = "use stop_propagation instead"]
     pub fn cancel_bubble(&self) {
-        self.metadata.borrow_mut().propagates = false;
+        self.stop_propagation();
     }
 
     /// Check if the event propagates up the tree to parent elements
@@ -119,7 +125,14 @@ impl<T: ?Sized> Event<T> {
     /// };
     /// ```
     pub fn stop_propagation(&self) {
-        self.metadata.borrow_mut().propagates = false;
+        let mut metadata = self.metadata.borrow_mut();
+        metadata.propagates = false;
+        metadata.propagation_stopped = true;
+    }
+
+    /// Whether a listener called [`Event::stop_propagation`].
+    pub fn propagation_stopped(&self) -> bool {
+        self.metadata.borrow().propagation_stopped
     }
 
     /// Get a reference to the inner data from this event
@@ -170,7 +183,9 @@ impl<T: ?Sized> Event<T> {
     /// </div>
     #[track_caller]
     pub fn prevent_default(&self) {
-        self.metadata.borrow_mut().prevent_default = true;
+        if !self.passive {
+            self.metadata.borrow_mut().prevent_default = true;
+        }
     }
 
     /// Check if the default action of the event is enabled.
@@ -184,6 +199,7 @@ impl<T: ?Sized> Clone for Event<T> {
         Self {
             metadata: self.metadata.clone(),
             data: self.data.clone(),
+            passive: self.passive,
         }
     }
 }
@@ -615,7 +631,17 @@ type AnyEventHandler = Rc<RefCell<dyn FnMut(Event<dyn Any>)>>;
 pub struct ListenerCallback<T = ()> {
     pub(crate) origin: ScopeId,
     callback: AnyEventHandler,
+    options: ListenerOptions,
     _marker: PhantomData<T>,
+}
+
+/// Configuration for an element event listener.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ListenerOptions {
+    /// Ignore attempts to prevent the default action from this listener.
+    pub passive: bool,
+    /// Call this listener in the capture phase, from ancestors towards the target.
+    pub capture: bool,
 }
 
 impl<T> Clone for ListenerCallback<T> {
@@ -623,6 +649,7 @@ impl<T> Clone for ListenerCallback<T> {
         Self {
             origin: self.origin,
             callback: self.callback.clone(),
+            options: self.options,
             _marker: PhantomData,
         }
     }
@@ -631,7 +658,9 @@ impl<T> Clone for ListenerCallback<T> {
 impl<T> PartialEq for ListenerCallback<T> {
     fn eq(&self, other: &Self) -> bool {
         // We compare the pointers of the callbacks, since they are unique
-        Rc::ptr_eq(&self.callback, &other.callback) && self.origin == other.origin
+        Rc::ptr_eq(&self.callback, &other.callback)
+            && self.origin == other.origin
+            && self.options == other.options
     }
 }
 
@@ -652,18 +681,44 @@ impl<T> ListenerCallback<T> {
                 f(Event {
                     metadata: event.metadata.clone(),
                     data,
+                    passive: event.passive,
                 })
                 .spawn();
             })),
+            options: ListenerOptions::default(),
             _marker: PhantomData,
         }
+    }
+
+    /// Get the listener's configuration.
+    pub fn options(&self) -> ListenerOptions {
+        self.options
+    }
+
+    /// Set the listener's configuration.
+    pub fn with_options(mut self, options: ListenerOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Set whether this listener is passive.
+    pub fn with_passive(mut self, passive: bool) -> Self {
+        self.options.passive = passive;
+        self
+    }
+
+    /// Set whether this listener runs in the capture phase.
+    pub fn with_capture(mut self, capture: bool) -> Self {
+        self.options.capture = capture;
+        self
     }
 
     /// Call the callback with an event
     ///
     /// This is expected to be called within a runtime scope. Make sure a runtime is current before
     /// calling this method.
-    pub fn call(&self, event: Event<dyn Any>) {
+    pub fn call(&self, mut event: Event<dyn Any>) {
+        event.passive |= self.options.passive;
         Runtime::current().with_scope_on_stack(self.origin, || {
             if let Ok(mut borrow_mut) = self.callback.try_borrow_mut() {
                 borrow_mut(event);
@@ -678,6 +733,7 @@ impl<T> ListenerCallback<T> {
         ListenerCallback {
             origin: self.origin,
             callback: self.callback,
+            options: self.options,
             _marker: PhantomData,
         }
     }

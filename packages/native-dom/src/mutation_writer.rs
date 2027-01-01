@@ -4,7 +4,7 @@ use crate::{
 };
 use blitz_dom::{BaseDocument, Document, DocumentMutator, Namespace, Widget, ns};
 use blitz_traits::events::DomEventKind;
-use dioxus_vdom::{BorrowedAttributeValue, ElementId, WriteMutations};
+use dioxus_vdom::{BorrowedAttributeValue, ElementId, ListenerOptions, WriteMutations};
 use std::str::FromStr as _;
 
 pub(crate) trait RealDom {
@@ -209,7 +209,7 @@ impl<R: RealDom> WriteMutations for StackWriter<'_, R> {
         self.backend.set_text(node, value);
     }
 
-    fn add_event_listener(&mut self, name: &str) {
+    fn add_event_listener(&mut self, name: &str, _options: ListenerOptions) {
         let entry = self.state.top();
         let element_id = entry
             .element_id
@@ -218,7 +218,7 @@ impl<R: RealDom> WriteMutations for StackWriter<'_, R> {
             .add_event_listener(entry.node, element_id, name);
     }
 
-    fn remove_event_listener(&mut self, name: &str) {
+    fn remove_event_listener(&mut self, name: &str, _options: ListenerOptions) {
         let entry = self.state.top();
         let element_id = entry
             .element_id

@@ -193,10 +193,15 @@ pub async fn run(mut vdom: VirtualDom, ws: impl LiveViewSocket) -> Result<(), Li
                                             evt.bubbles,
                                         )
                                     };
-                                    vdom.runtime().handle_event(
+                                    if evt.default_prevented == Some(true) {
+                                        event.prevent_default();
+                                    }
+                                    vdom.runtime().handle_event_phase_for_target(
+                                        dioxus_vdom::RenderTargetId::ROOT,
                                         &evt.name,
                                         event,
                                         evt.element,
+                                        evt.capture,
                                     );
                                 }
                                 IpcMessage::Query(result) => {

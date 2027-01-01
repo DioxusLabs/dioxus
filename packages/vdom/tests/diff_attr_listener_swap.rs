@@ -10,7 +10,7 @@
 
 use dioxus_core::prelude::*;
 use dioxus_renderer_oracle::{RendererOracle, SnapshotNode};
-use dioxus_vdom::{AttributeValue, ScopeId, generation};
+use dioxus_vdom::{AttributeValue, ListenerCallback, Mutation, ScopeId, generation};
 
 /// The first element with the given tag in the snapshot.
 fn find_element<'a>(nodes: &'a [SnapshotNode], tag: &str) -> Option<&'a SnapshotNode> {
@@ -77,4 +77,38 @@ fn value_to_listener_at_same_key_clears_old_value() {
         !attrs.iter().any(|a| a.name == "onclick"),
         "stale `onclick` value attribute should be cleared, attrs={attrs:?}",
     );
+}
+
+#[test]
+fn changing_listener_options_replaces_the_registration() {
+    fn app() -> Element {
+        let listener = ListenerCallback::new(|_: MouseEvent| {})
+            .with_passive(generation() > 0)
+            .with_capture(generation() > 0);
+        rsx! { button { onclick: listener } }
+    }
+
+    let mut dom = VirtualDom::new(app);
+    let initial = dom.rebuild_to_vec();
+    assert!(initial.edits.iter().any(|edit| matches!(
+        edit,
+        Mutation::NewEventListener { name, options }
+            if name == "click" && *options == ListenerOptions::default()
+    )));
+
+    dom.mark_dirty(ScopeId::APP);
+    let edits = dom.render_immediate_to_vec();
+    assert!(matches!(
+        edits.edits.as_slice(),
+        [
+            Mutation::PushId { .. },
+            Mutation::RemoveEventListener { name: old, options: old_options },
+            Mutation::NewEventListener { name: new, options: new_options },
+            Mutation::Pop,
+        ] if old == "click" && new == "click" && *old_options == ListenerOptions::default()
+            && new_options.passive && new_options.capture
+    ));
+
+    dom.mark_dirty(ScopeId::APP);
+    assert!(dom.render_immediate_to_vec().edits.is_empty());
 }
