@@ -35,101 +35,13 @@ impl FragmentPlacementPlan {
         self.new_to_old[new_index] = Some(old_index);
         self.stable[new_index] = old.template() == new.template();
     }
-
-    fn placement_runs(&self, live_stable: &[bool]) -> Vec<Range<usize>> {
-        let mut runs = Vec::new();
-        let mut run_start = None;
-        let mut run_has_placed_child = false;
-
-        for (index, (&live, &stable)) in live_stable.iter().zip(&self.stable).enumerate() {
-            if live {
-                if let Some(start) = run_start.take()
-                    && run_has_placed_child
-                {
-                    runs.push(start..index);
-                }
-                run_has_placed_child = false;
-                continue;
-            }
-
-            if !stable {
-                run_start.get_or_insert(index);
-                run_has_placed_child = true;
-            }
-        }
-
-        if let Some(start) = run_start
-            && run_has_placed_child
-        {
-            runs.push(start..self.stable.len());
-        }
-
-        runs
-    }
 }
 
-struct StableFragmentEdges {
-    live_stable: Vec<bool>,
-    next_first: Vec<Option<ElementId>>,
-    prev_last: Vec<Option<ElementId>>,
-}
-
-impl StableFragmentEdges {
-    fn new(
-        new: &[VNode],
-        new_mounts: &[Option<MountId>],
-        stable: &[bool],
-        dom: &VirtualDom,
-    ) -> Self {
-        let mut first_edges = vec![None; new.len()];
-        let mut last_edges = vec![None; new.len()];
-        let mut live_stable = vec![false; new.len()];
-
-        for idx in 0..new.len() {
-            if !stable[idx] {
-                continue;
-            }
-            let Some(mount) = new_mounts[idx] else {
-                continue;
-            };
-            first_edges[idx] = new[idx].find_first_element(mount, dom);
-            last_edges[idx] = new[idx].find_last_element(mount, dom);
-            live_stable[idx] = first_edges[idx].is_some() || last_edges[idx].is_some();
-        }
-
-        let mut next_first = vec![None; new.len() + 1];
-        let mut next = None;
-        for idx in (0..new.len()).rev() {
-            if live_stable[idx] {
-                next = first_edges[idx];
-            }
-            next_first[idx] = next;
-        }
-
-        let mut prev_last = vec![None; new.len() + 1];
-        let mut prev = None;
-        for idx in 0..new.len() {
-            prev_last[idx] = prev;
-            if live_stable[idx] {
-                prev = last_edges[idx];
-            }
-        }
-        prev_last[new.len()] = prev;
-
-        Self {
-            live_stable,
-            next_first,
-            prev_last,
-        }
-    }
-
-    fn next_first(&self, boundary: usize) -> Option<ElementId> {
-        self.next_first[boundary]
-    }
-
-    fn prev_last(&self, boundary: usize) -> Option<ElementId> {
-        self.prev_last[boundary]
-    }
+fn all_same_template(old: &[VNode], new: &[VNode]) -> bool {
+    dioxus_debug_assert!(old.len() == new.len());
+    old.iter()
+        .zip(new)
+        .all(|(o, n)| o.template() == n.template())
 }
 
 /// The shared inputs threaded through fragment placement: the old/new sibling slices, their
@@ -141,10 +53,31 @@ struct FragmentInputs<'a> {
     new: &'a [VNode],
     parent: Option<MountId>,
     new_children: FragmentMountWriter,
-    new_offset: usize,
 }
 
 impl DiffState<'_, '_, '_, '_> {
+    /// Diff paired children whose templates match, leaving their mounts in place and homing each
+    /// mount at its new fragment slot only after its own diff finishes so in-flight placement
+    /// keeps reading its old committed index.
+    fn diff_stable_slice(
+        &mut self,
+        old: &[VNode],
+        old_mounts: &[MountId],
+        new: &[VNode],
+        new_children: FragmentMountWriter,
+        new_offset: usize,
+    ) {
+        dioxus_debug_assert!(old.len() == old_mounts.len());
+        dioxus_debug_assert!(old.len() == new.len());
+        for idx in 0..new.len() {
+            let old_mount = old_mounts[idx];
+            let mount = DiffFrame::new(old_mount, &old[idx], &new[idx]).diff_into(self);
+            dioxus_debug_assert!(mount == old_mount, "same-template diff must keep its mount");
+            self.dom
+                .set_mounted_fragment_child(new_children, new_offset + idx, mount);
+        }
+    }
+
     /// Diff two non-empty fragment child lists.
     ///
     /// Invariant: both lists are internally homogeneous with respect to keys: either every child is
@@ -197,6 +130,44 @@ impl DiffState<'_, '_, '_, '_> {
         dioxus_debug_assert!(!old.is_empty());
 
         let paired = old.len().min(new.len());
+        if all_same_template(&old[..paired], &new[..paired]) {
+            self.diff_stable_slice(
+                &old[..paired],
+                &old_mounts[..paired],
+                &new[..paired],
+                new_children,
+                0,
+            );
+
+            if new.len() > old.len() {
+                self.create_children_at_site_with_mounts(
+                    &new[paired..],
+                    parent,
+                    |state| {
+                        (0..paired)
+                            .rev()
+                            .find_map(|idx| {
+                                new[idx]
+                                    .find_last_element(old_mounts[idx], state.dom)
+                                    .map(InsertionSite::after)
+                            })
+                            .or(fallback_site)
+                            .expect("visible fragment placement requires a fallback insertion site")
+                    },
+                    |dom, offset, mount| {
+                        dom.set_mounted_fragment_child(new_children, paired + offset, mount);
+                    },
+                );
+            } else if old.len() > new.len() {
+                self.dom.remove_nodes(
+                    self.to.as_deref_mut(),
+                    &old[new.len()..],
+                    &old_mounts[new.len()..],
+                );
+            }
+            return;
+        }
+
         let mut plan = FragmentPlacementPlan::new(new.len());
 
         for idx in 0..paired {
@@ -210,7 +181,6 @@ impl DiffState<'_, '_, '_, '_> {
                 new,
                 parent,
                 new_children,
-                new_offset: 0,
             },
             plan,
             fallback_site,
@@ -277,72 +247,120 @@ impl DiffState<'_, '_, '_, '_> {
         let old_suffix_start = old.len() - suffix;
         let new_suffix_start = new.len() - suffix;
 
+        // When no middle keys reordered (pure in-place update, pure insertion, or pure removal)
+        // and all matched children kept their template, reconcile directly with zero scratch
+        // allocations and only resolve a single boundary anchor if new children are inserted.
+        if (prefix == old_suffix_start || prefix == new_suffix_start)
+            && all_same_template(&old[..prefix], &new[..prefix])
+            && all_same_template(&old[old_suffix_start..], &new[new_suffix_start..])
+        {
+            self.diff_stable_slice(
+                &old[..prefix],
+                &old_mounts[..prefix],
+                &new[..prefix],
+                new_children,
+                0,
+            );
+            self.diff_stable_slice(
+                &old[old_suffix_start..],
+                &old_mounts[old_suffix_start..],
+                &new[new_suffix_start..],
+                new_children,
+                new_suffix_start,
+            );
+
+            if prefix < new_suffix_start {
+                self.create_children_at_site_with_mounts(
+                    &new[prefix..new_suffix_start],
+                    parent,
+                    |state| {
+                        (0..suffix)
+                            .find_map(|offset| {
+                                new[new_suffix_start + offset]
+                                    .find_first_element(
+                                        old_mounts[old_suffix_start + offset],
+                                        state.dom,
+                                    )
+                                    .map(InsertionSite::before)
+                            })
+                            .or_else(|| {
+                                (0..prefix).rev().find_map(|idx| {
+                                    new[idx]
+                                        .find_last_element(old_mounts[idx], state.dom)
+                                        .map(InsertionSite::after)
+                                })
+                            })
+                            .or(fallback_site)
+                            .expect("visible fragment placement requires a fallback insertion site")
+                    },
+                    |dom, offset, mount| {
+                        dom.set_mounted_fragment_child(new_children, prefix + offset, mount);
+                    },
+                );
+            } else if prefix < old_suffix_start {
+                for (child_to_remove, mount_to_remove) in old[prefix..old_suffix_start]
+                    .iter()
+                    .zip(&old_mounts[prefix..old_suffix_start])
+                {
+                    child_to_remove.remove_node(*mount_to_remove, self.dom, self.to.as_deref_mut());
+                }
+            }
+            return;
+        }
+
         let mut plan = FragmentPlacementPlan::new(new.len());
-        let mut old_is_shared = vec![false; old.len()];
 
         for idx in 0..prefix {
             plan.reuse(idx, idx, &old[idx], &new[idx]);
-            old_is_shared[idx] = true;
         }
 
         for offset in 0..suffix {
             let old_idx = old_suffix_start + offset;
             let new_idx = new_suffix_start + offset;
             plan.reuse(new_idx, old_idx, &old[old_idx], &new[new_idx]);
-            old_is_shared[old_idx] = true;
         }
 
+        let mut old_mid_is_shared = Vec::new();
         if prefix < old_suffix_start && prefix < new_suffix_start {
+            old_mid_is_shared.resize(old_suffix_start - prefix, false);
             let old_key_to_old_index = old[prefix..old_suffix_start]
                 .iter()
                 .enumerate()
                 .map(|(i, o)| (o.key().unwrap(), prefix + i))
                 .collect::<FxHashMap<_, _>>();
 
-            let mut shared_middle_indices = Vec::new();
-            let mut shared_old_indices = Vec::new();
-            let new_index_to_old_index = new[prefix..new_suffix_start]
-                .iter()
-                .enumerate()
-                .map(|(middle_new_idx, node)| {
-                    let key = node.key().unwrap();
-                    if let Some(&index) = old_key_to_old_index.get(key) {
-                        if !old_is_shared[index] {
-                            old_is_shared[index] = true;
-                            shared_middle_indices.push(middle_new_idx);
-                            shared_old_indices.push(index);
-                        }
-                        Some(index)
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Box<[_]>>();
+            let mut shared = Vec::new();
+            for (middle_new_idx, node) in new[prefix..new_suffix_start].iter().enumerate() {
+                let Some(&old_index) = old_key_to_old_index.get(node.key().unwrap()) else {
+                    continue;
+                };
+                let middle_old_idx = old_index - prefix;
+                if old_mid_is_shared[middle_old_idx] {
+                    continue;
+                }
+                old_mid_is_shared[middle_old_idx] = true;
+                let new_idx = prefix + middle_new_idx;
+                plan.new_to_old[new_idx] = Some(old_index);
+                shared.push((new_idx, old_index));
+            }
 
-            let mut in_lis = vec![false; new_index_to_old_index.len()];
-            if !shared_old_indices.is_empty() {
-                let mut lis_sequence = Vec::with_capacity(shared_old_indices.len());
-                let mut allocation = vec![0; shared_old_indices.len() * 2];
-                let (predecessors, starts) = allocation.split_at_mut(shared_old_indices.len());
+            if !shared.is_empty() {
+                let mut lis_sequence = Vec::with_capacity(shared.len());
+                let mut allocation = vec![0; shared.len() * 2];
+                let (predecessors, starts) = allocation.split_at_mut(shared.len());
 
                 longest_increasing_subsequence::lis_with(
-                    &shared_old_indices,
+                    &shared,
                     &mut lis_sequence,
-                    |a, b| a < b,
+                    |a, b| a.1 < b.1,
                     predecessors,
                     starts,
                 );
 
                 for idx in lis_sequence {
-                    in_lis[shared_middle_indices[idx]] = true;
+                    let (new_idx, old_idx) = shared[idx];
+                    plan.stable[new_idx] = old[old_idx].template() == new[new_idx].template();
                 }
-            }
-
-            for (middle_new_idx, old_index) in new_index_to_old_index.iter().copied().enumerate() {
-                let Some(old_index) = old_index else { continue };
-                let new_idx = prefix + middle_new_idx;
-                plan.reuse(new_idx, old_index, &old[old_index], &new[new_idx]);
-                plan.stable[new_idx] = plan.stable[new_idx] && in_lis[middle_new_idx];
             }
         }
 
@@ -353,19 +371,22 @@ impl DiffState<'_, '_, '_, '_> {
                 new,
                 parent,
                 new_children,
-                new_offset: 0,
             },
             plan,
             fallback_site,
         );
 
-        for (_, (child_to_remove, mount_to_remove)) in old
-            .iter()
-            .zip(old_mounts)
-            .enumerate()
-            .filter(|(old_index, _)| !old_is_shared[*old_index])
-        {
-            child_to_remove.remove_node(*mount_to_remove, self.dom, self.to.as_deref_mut());
+        if prefix < old_suffix_start {
+            for (mid_idx, (child_to_remove, mount_to_remove)) in old[prefix..old_suffix_start]
+                .iter()
+                .zip(&old_mounts[prefix..old_suffix_start])
+                .enumerate()
+            {
+                if old_mid_is_shared.get(mid_idx).copied().unwrap_or(false) {
+                    continue;
+                }
+                child_to_remove.remove_node(*mount_to_remove, self.dom, self.to.as_deref_mut());
+            }
         }
     }
 
@@ -380,82 +401,109 @@ impl DiffState<'_, '_, '_, '_> {
             old_mounts,
             new,
             new_children,
-            new_offset,
             ..
         } = inputs;
-        let mut new_mounts = vec![None; new.len()];
-        let mut anchorable = plan.stable.clone();
 
-        for idx in 0..new.len() {
+        let mut first_unstable = None;
+        let mut last_unstable = 0;
+
+        for (idx, new_node) in new.iter().enumerate() {
             if !plan.stable[idx] {
+                first_unstable.get_or_insert(idx);
+                last_unstable = idx;
                 continue;
             }
             let old_index = plan.new_to_old[idx].expect("stable child must be reused");
             let old_mount = old_mounts[old_index];
+            let mount = DiffFrame::new(old_mount, &old[old_index], new_node).diff_into(self);
+            dioxus_debug_assert!(mount == old_mount, "same-template diff must keep its mount");
             self.dom
-                .stage_mounted_fragment_child(new_children, new_offset + idx, old_mount);
-            let mount = DiffFrame::new(old_mount, &old[old_index], &new[idx]).diff_into(self);
-            new_mounts[idx] = Some(mount);
-            self.dom
-                .set_mounted_fragment_child(new_children, new_offset + idx, mount);
-            if mount != old_mount {
-                anchorable[idx] = false;
-            }
+                .set_mounted_fragment_child(new_children, idx, mount);
         }
 
-        // `placement_runs` only opens a run on a `!stable` child, so when every child is
-        // stable there is nothing to place and the stable edges are never read. Skip the
-        // two per-child element scans `StableFragmentEdges::new` would otherwise perform.
-        if plan.stable.iter().any(|stable| !stable) {
-            let stable_edges = StableFragmentEdges::new(new, &new_mounts, &anchorable, self.dom);
-            for range in plan.placement_runs(&stable_edges.live_stable) {
-                let context = self.context();
-                let runtime = self.dom.runtime.clone();
-                let dom = &mut *self.dom;
-                let mut replaced_nodes = Vec::new();
-                if let Some(to) = self.to.as_deref_mut() {
-                    let site = stable_edges
-                        .next_first(range.end)
+        // Only resolve placement runs and stable edges when at least one child is `!stable`,
+        // scanning stable children lazily at run boundaries instead of eagerly walking every
+        // stable sibling in the list.
+        let Some(mut idx) = first_unstable else {
+            return;
+        };
+
+        while idx <= last_unstable {
+            let run_start = idx;
+            let mut cursor = run_start + 1;
+            let mut next_first = None;
+
+            while cursor < new.len() {
+                if plan.stable[cursor] {
+                    let old_index = plan.new_to_old[cursor].expect("stable child must be reused");
+                    if let Some(id) =
+                        new[cursor].find_first_element(old_mounts[old_index], self.dom)
+                    {
+                        next_first = Some(id);
+                        break;
+                    }
+                }
+                cursor += 1;
+            }
+
+            let site = if self.to.is_some() {
+                Some(
+                    next_first
                         .map(InsertionSite::before)
                         .or_else(|| {
-                            stable_edges
-                                .prev_last(range.start)
-                                .map(InsertionSite::after)
+                            (0..run_start).rev().find_map(|prev_idx| {
+                                if !plan.stable[prev_idx] {
+                                    return None;
+                                }
+                                let old_index =
+                                    plan.new_to_old[prev_idx].expect("stable child must be reused");
+                                new[prev_idx]
+                                    .find_last_element(old_mounts[old_index], self.dom)
+                                    .map(InsertionSite::after)
+                            })
                         })
                         .or(fallback_site)
-                        .expect("visible fragment placement requires a fallback insertion site");
-                    site.create_and_place_with_result(to, runtime, |to| {
-                        let mut state = DiffState::new_with_context(dom, Some(to), context);
-                        let nodes = state.create_or_diff_placed_range(
-                            &inputs,
-                            &plan,
-                            range.clone(),
-                            &mut new_mounts,
-                            &mut replaced_nodes,
-                        );
-                        (nodes, nodes)
-                    });
-                } else {
-                    let mut state = DiffState::new_with_context(dom, None, context);
-                    state.create_or_diff_placed_range(
-                        &inputs,
-                        &plan,
-                        range.clone(),
-                        &mut new_mounts,
-                        &mut replaced_nodes,
-                    );
-                }
+                        .expect("visible fragment placement requires a fallback insertion site"),
+                )
+            } else {
+                None
+            };
 
-                for (node, mount) in replaced_nodes.into_iter().rev() {
-                    node.remove_node(mount, self.dom, self.to.as_deref_mut());
-                }
+            self.execute_placement_run(&inputs, &plan, run_start..cursor, site);
+
+            idx = cursor + 1;
+            while idx <= last_unstable && plan.stable[idx] {
+                idx += 1;
             }
         }
+    }
 
-        for (idx, mount) in new_mounts.into_iter().enumerate() {
-            let mount = mount.expect("fragment plan must materialize every new child");
-            self.dom
-                .set_mounted_fragment_child(new_children, new_offset + idx, mount);
+    fn execute_placement_run(
+        &mut self,
+        inputs: &FragmentInputs,
+        plan: &FragmentPlacementPlan,
+        range: Range<usize>,
+        site: Option<InsertionSite>,
+    ) {
+        let context = self.context();
+        let runtime = self.dom.runtime.clone();
+        let dom = &mut *self.dom;
+        let mut replaced_nodes = Vec::new();
+        if let Some(to) = self.to.as_deref_mut() {
+            let site = site.expect("visible fragment placement requires a resolved insertion site");
+            site.create_and_place_with_result(to, runtime, |to| {
+                let mut state = DiffState::new_with_context(dom, Some(to), context);
+                let nodes =
+                    state.create_or_diff_placed_range(inputs, plan, range, &mut replaced_nodes);
+                (nodes, nodes)
+            });
+        } else {
+            let mut state = DiffState::new_with_context(dom, None, context);
+            state.create_or_diff_placed_range(inputs, plan, range, &mut replaced_nodes);
+        }
+
+        for (node, mount) in replaced_nodes.into_iter().rev() {
+            node.remove_node(mount, self.dom, self.to.as_deref_mut());
         }
     }
 
@@ -467,7 +515,6 @@ impl DiffState<'_, '_, '_, '_> {
         inputs: &FragmentInputs<'a>,
         plan: &FragmentPlacementPlan,
         range: Range<usize>,
-        new_mounts: &mut [Option<MountId>],
         replaced_nodes: &mut Vec<(&'a VNode, MountId)>,
     ) -> usize {
         let FragmentInputs {
@@ -476,20 +523,7 @@ impl DiffState<'_, '_, '_, '_> {
             new,
             parent,
             new_children,
-            new_offset,
         } = *inputs;
-        for new_index in range.clone() {
-            if plan.stable[new_index] {
-                continue;
-            }
-            if let Some(old_index) = plan.new_to_old[new_index] {
-                self.dom.stage_mounted_fragment_child(
-                    new_children,
-                    new_offset + new_index,
-                    old_mounts[old_index],
-                );
-            }
-        }
 
         let mut nodes = 0;
         for new_index in range {
@@ -500,7 +534,7 @@ impl DiffState<'_, '_, '_, '_> {
             let (created_nodes, mount) = if let Some(old_index) = plan.new_to_old[new_index] {
                 let old_mount = old_mounts[old_index];
                 let old_node = &old[old_index];
-                let (nodes, mount) = if old_node.template() != new_node.template() {
+                if old_node.template() != new_node.template() {
                     let created = new_node.create_mounted(self.dom, parent, self.to.as_deref_mut());
                     replaced_nodes.push((old_node, old_mount));
                     (created.nodes, created.mount)
@@ -512,15 +546,13 @@ impl DiffState<'_, '_, '_, '_> {
                         0
                     };
                     (nodes, mount)
-                };
-                (nodes, mount)
+                }
             } else {
                 let created = new_node.create_mounted(self.dom, parent, self.to.as_deref_mut());
                 (created.nodes, created.mount)
             };
-            new_mounts[new_index] = Some(mount);
             self.dom
-                .set_mounted_fragment_child(new_children, new_offset + new_index, mount);
+                .set_mounted_fragment_child(new_children, new_index, mount);
             nodes += created_nodes;
         }
         nodes
