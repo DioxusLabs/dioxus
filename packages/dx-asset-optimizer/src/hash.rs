@@ -41,6 +41,27 @@ impl AssetHash {
     ) -> anyhow::Result<AssetHash> {
         hash_file(options, file_path.as_ref())
     }
+
+    /// The suffix that is added to the file stem of the bundled asset
+    fn suffix(&self) -> String {
+        let hash = self
+            .bytes()
+            .iter()
+            .map(|byte| format!("{byte:x}"))
+            .collect::<String>();
+        format!("-dxh{hash}")
+    }
+}
+
+/// Check if the hash in the name of `output_path` still matches what is on disk at `source`
+pub(crate) fn output_matches_source(
+    options: &AssetOptions,
+    source: &Path,
+    output_path: &Path,
+) -> bool {
+    let name = output_path.file_name().unwrap_or_default();
+    AssetHash::hash_file_contents(options, source)
+        .is_ok_and(|hash| name.to_string_lossy().contains(&hash.suffix()))
 }
 
 /// Process a specific file asset with the given options reading from the source and writing to the output path
@@ -159,14 +180,9 @@ pub fn add_hash_to_asset(asset: &mut BundledAsset) {
                 ext = Some("css".to_string());
             }
 
-            let hash = hash.bytes();
-            let hash = hash
-                .iter()
-                .map(|byte| format!("{byte:x}"))
-                .collect::<String>();
             let file_stem = source_path.file_stem().unwrap_or(file_name);
             let mut bundled_path = if asset.options().hash_suffix() {
-                PathBuf::from(format!("{}-dxh{hash}", file_stem.to_string_lossy()))
+                PathBuf::from(format!("{}{}", file_stem.to_string_lossy(), hash.suffix()))
             } else {
                 PathBuf::from(file_stem)
             };
