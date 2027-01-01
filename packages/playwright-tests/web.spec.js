@@ -63,7 +63,7 @@ test("input value", async ({ page }) => {
   await page.goto("http://localhost:9990");
 
   // Expect the page to contain the input with the value.
-  const input = page.locator("input");
+  const input = page.locator("#text-value-input");
   await expect(input).toHaveValue("hello input");
 });
 
@@ -215,4 +215,16 @@ test("select multiple", async ({ page }) => {
   await expect(dynamicSelect).toHaveValues([]);
   await dynamicSelect.selectOption(["1", "2"]);
   await expect(dynamicSelect).toHaveValues(["1", "2"]);
+});
+
+test("external form submit exposes selected files", async ({ page }) => {
+  await page.goto("http://localhost:9990");
+  await page.locator("#upload-input").setInputFiles([
+    { name: "first.txt", mimeType: "text/plain", buffer: Buffer.from("first") },
+    { name: "empty.txt", mimeType: "text/plain", buffer: Buffer.alloc(0) },
+  ]);
+  await expect(page.locator("#input-files")).toHaveText("first.txt, empty.txt");
+
+  await page.getByRole("button", { name: "Submit uploads" }).click();
+  await expect(page.locator("#submitted-files")).toHaveText("Submitted: first.txt, empty.txt");
 });

@@ -20,7 +20,7 @@ fn app() -> Element {
             class: "dangerous-inner-html-div",
             dangerous_inner_html: "<p>hello dangerous inner html</p>"
         }
-        input { value: "hello input" }
+        input { id: "text-value-input", value: "hello input" }
         div { class: "style-div", color: "red", "colored text" }
         button {
             class: "eval-button",
@@ -66,6 +66,7 @@ fn app() -> Element {
         DocumentElements {}
         MergeStyles {}
         SelectMultiple {}
+        FormFiles {}
     }
 }
 
@@ -252,6 +253,39 @@ fn SelectMultiple() -> Element {
             option { label: "Value1", value: "1" }
             option { label: "Value2", value: "2" }
         }
+    }
+}
+
+#[component]
+fn FormFiles() -> Element {
+    let mut input_files = use_signal(String::new);
+    let mut submitted_files = use_signal(String::new);
+
+    rsx! {
+        form {
+            id: "file-upload-form",
+            enctype: "multipart/form-data",
+            onsubmit: move |evt| {
+                evt.prevent_default();
+                let names: Vec<_> = evt.files().iter().map(|file| file.name()).collect();
+                submitted_files.set(format!("Submitted: {}", names.join(", ")));
+            },
+            input {
+                id: "upload-input",
+                name: "uploads",
+                r#type: "file",
+                multiple: true,
+                onchange: move |evt| {
+                    let names: Vec<_> = evt.files().iter().map(|file| file.name()).collect();
+                    input_files.set(names.join(", "));
+                },
+            }
+            input { name: "optional-upload", r#type: "file" }
+            input { name: "description", value: "Text field" }
+        }
+        button { r#type: "submit", form: "file-upload-form", "Submit uploads" }
+        div { id: "input-files", "{input_files}" }
+        div { id: "submitted-files", "{submitted_files}" }
     }
 }
 
