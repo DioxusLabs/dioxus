@@ -122,7 +122,7 @@ impl<'a> Writer<'a> {
         &mut self,
         Component {
             name,
-            fields,
+            raw_fields: fields,
             children,
             generics,
             spreads,

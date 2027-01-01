@@ -141,6 +141,7 @@ pub fn collect_svgs(children: &mut [BodyNode], out: &mut Vec<BodyNode>) {
                     generics: None,
                     spreads: Default::default(),
                     diagnostics: Default::default(),
+                    raw_fields: vec![],
                     fields: vec![],
                     children: TemplateBody::new(vec![]),
                     brace: Some(Default::default()),
