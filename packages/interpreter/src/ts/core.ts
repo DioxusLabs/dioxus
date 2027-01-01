@@ -347,14 +347,15 @@ export class BaseInterpreter {
     node.setAttribute("data-dioxus-id", `${id}`);
 
     if (event_name === "mounted") {
-      (window as any).ipc.postMessage(
-        this.sendSerializedEvent({
-          name: event_name,
-          element: id,
-          data: null,
-          bubbles,
-        }),
-      );
+      // The event goes to the virtualdom through sendSerializedEvent; its
+      // result is not an ipc message. Android's WebMessageListener (wry
+      // 0.57.2+) throws on a non-string postMessage, which aborted the edits.
+      this.sendSerializedEvent({
+        name: event_name,
+        element: id,
+        data: null,
+        bubbles,
+      });
     } else {
       this.createListener(event_name, node, bubbles);
     }
