@@ -367,7 +367,8 @@ impl Workspace {
         if let Some(ws) = &self.cargo_toml.workspace {
             for default in &ws.default_members {
                 let mut workspace_members = self.krates.workspace_members();
-                let default_member_path = std::fs::canonicalize(default).unwrap();
+                let default_member_path =
+                    std::fs::canonicalize(self.workspace_root().join(default)).unwrap();
 
                 let found = workspace_members.find_map(|node| {
                     if let krates::Node::Krate { id, krate, .. } = node {
