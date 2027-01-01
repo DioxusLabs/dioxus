@@ -1067,6 +1067,7 @@ impl BuildRequest {
         let mut stderr = stderr.lines();
         let mut units_compiled = 0;
         let mut emitting_error = false;
+        let verbosity = crate::verbosity_or_default();
         let mut android_hosts = ActiveAndroidHosts::default();
         let mut uses_tao = false;
         let mut uses_winit = false;
@@ -1133,7 +1134,7 @@ impl BuildRequest {
 
                     // Note that previous text lines might have set emitting_error to true
                     match emitting_error {
-                        true => ctx.status_build_error(line),
+                        true => ctx.status_build_error(verbosity.format_cargo_error(line)),
                         false => ctx.status_build_message(line),
                     }
                 }

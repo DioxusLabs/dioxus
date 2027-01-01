@@ -406,6 +406,7 @@ fn main() {
             verbose: true,
             trace: true,
             json_output: false,
+            hide_cargo_command: false,
             log_to_file: None,
             locked: false,
             offline: false,
