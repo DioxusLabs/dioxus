@@ -51,6 +51,15 @@ test("hidden attribute", async ({ page }) => {
   await expect(div).toHaveAttribute("hidden", "true");
 });
 
+test("any value attribute", async ({ page }) => {
+  await page.goto("http://localhost:9990");
+
+  // An `AttributeValue::Any` can't be rendered on an html element. It should be ignored instead of panicking.
+  const div = page.locator("div.any-attribute-div");
+  await expect(div).toContainText("any attribute");
+  await expect(div).not.toHaveAttribute("title");
+});
+
 test("dangerous inner html", async ({ page }) => {
   await page.goto("http://localhost:9990");
 
