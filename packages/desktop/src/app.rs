@@ -20,6 +20,11 @@ use tao::{
     window::WindowId,
 };
 
+pub(crate) enum CloseRequestSource {
+    Os,
+    Programmatic,
+}
+
 /// The single top-level object that manages the event loop, VirtualDom, and running windows.
 pub(crate) struct App {
     pub(crate) dom: VirtualDom,
@@ -182,21 +187,24 @@ impl App {
         }
     }
 
-    pub fn handle_close_requested(&mut self, id: WindowId) {
+    pub fn handle_close_requested(&mut self, id: WindowId, source: CloseRequestSource) {
         let Some(window) = self.webviews.get(&id) else {
             // If the window is not found, we can just return
             return;
         };
 
-        match window.desktop_context.close_behaviour.get() {
+        match (window.desktop_context.close_behaviour.get(), source) {
             // If the window is just set to hide when closed, we can just hide it
-            WindowCloseBehaviour::WindowHides => {
+            (WindowCloseBehaviour::WindowHides, _) => {
                 window.desktop_context.window.set_visible(false);
             }
 
+            (WindowCloseBehaviour::WindowRequestsClose, CloseRequestSource::Os) => {}
+
             // Component-owned windows render out before native teardown. Root
             // and unowned windows can be dropped here.
-            WindowCloseBehaviour::WindowCloses => {
+            (WindowCloseBehaviour::WindowCloses, _)
+            | (WindowCloseBehaviour::WindowRequestsClose, CloseRequestSource::Programmatic) => {
                 #[cfg(debug_assertions)]
                 self.persist_window_state();
 

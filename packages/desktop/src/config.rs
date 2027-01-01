@@ -33,6 +33,12 @@ pub enum WindowCloseBehaviour {
 
     /// Window will close
     WindowCloses,
+
+    /// Keep the window visible when the OS asks to close it. The request still reaches
+    /// [`use_wry_event_handler`](crate::use_wry_event_handler) and
+    /// [`Config::with_custom_event_handler`]. The app can call
+    /// [`DesktopService::close`](crate::DesktopService::close) when it is ready to close.
+    WindowRequestsClose,
 }
 
 /// The state of the menu builder. We need to keep track of if the state is default
