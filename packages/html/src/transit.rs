@@ -93,6 +93,7 @@ pub enum EventData {
     Transition(SerializedTransitionData),
     Toggle(SerializedToggleData),
     Load(SerializedLoadData),
+    Custom(SerializedCustomData),
     Mounted,
 }
 
@@ -156,6 +157,9 @@ impl EventData {
                 Rc::new(PlatformEventData::new(Box::new(data))) as Rc<dyn Any>
             }
             EventData::Load(data) => Rc::new(PlatformEventData::new(Box::new(data))) as Rc<dyn Any>,
+            EventData::Custom(data) => {
+                Rc::new(PlatformEventData::new(Box::new(data))) as Rc<dyn Any>
+            }
             EventData::Mounted => {
                 Rc::new(PlatformEventData::new(Box::new(MountedData::new(())))) as Rc<dyn Any>
             }
@@ -326,6 +330,14 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
     fn convert_load_data(&self, event: &PlatformEventData) -> LoadData {
         event
             .downcast::<SerializedLoadData>()
+            .cloned()
+            .unwrap()
+            .into()
+    }
+
+    fn convert_custom_data(&self, event: &PlatformEventData) -> CustomData {
+        event
+            .downcast::<SerializedCustomData>()
             .cloned()
             .unwrap()
             .into()
