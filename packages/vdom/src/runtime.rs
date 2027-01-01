@@ -699,7 +699,7 @@ fn MyComponent() -> Element {{
 
     /// Get the parent of the current scope if it exists
     pub fn parent_scope(&self, scope: ScopeId) -> Option<ScopeId> {
-        self.get_state(scope).parent_id()
+        self.try_get_state(scope).and_then(|s| s.parent_id())
     }
 
     /// Check if the current scope is a descendant of the given scope
