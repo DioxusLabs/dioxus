@@ -48,7 +48,9 @@ impl TextNode {
             source: LitStr::new(text, Span::call_site()),
             segments: vec![],
         };
-        Self { input: ifmt.into() }
+        Self {
+            input: HotReloadFormattedSegment::new(ifmt),
+        }
     }
 
     pub fn is_static(&self) -> bool {

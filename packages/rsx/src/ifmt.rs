@@ -119,6 +119,33 @@ impl IfmtInput {
         single_dynamic
     }
 
+    /// Callers can edit the public segments before handing a string to the formatter.
+    /// Keep the original token (including raw delimiters and escapes) when it still fits.
+    pub(crate) fn sync_source(&mut self) {
+        if Self::from_raw(&self.source.value()).is_ok_and(|original| original == self.segments) {
+            return;
+        }
+
+        let mut value = String::new();
+        for segment in &self.segments {
+            match segment {
+                Segment::Literal(text) => {
+                    value.push_str(&text.replace('{', "{{").replace('}', "}}"))
+                }
+                Segment::Formatted(part) => {
+                    value.push('{');
+                    value.push_str(&part.segment.to_token_stream().to_string());
+                    if !part.format_args.is_empty() {
+                        value.push(':');
+                        value.push_str(&part.format_args);
+                    }
+                    value.push('}');
+                }
+            }
+        }
+        self.source = LitStr::new(&value, self.span());
+    }
+
     /// print the original source string - this handles escapes and stuff for us
     pub fn to_string_with_quotes(&self) -> String {
         self.source.to_token_stream().to_string()
