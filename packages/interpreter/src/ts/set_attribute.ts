@@ -96,6 +96,14 @@ export function setAttributeInner(
       }
       break;
 
+    case "hidden":
+      if (falsy(value)) {
+        node.removeAttribute(field);
+      } else {
+        node.setAttribute(field, value);
+      }
+      break;
+
     default:
       setAttributeDefault(node, field, value);
   }
@@ -116,6 +124,10 @@ function truthy(val: string | boolean) {
   return val === "true" || val === true;
 }
 
+function falsy(val: string | boolean) {
+  return val === "false" || val === false;
+}
+
 function isBoolAttr(field: string): boolean {
   switch (field) {
     case "allowfullscreen":
@@ -129,7 +141,6 @@ function isBoolAttr(field: string): boolean {
     case "defer":
     case "disabled":
     case "formnovalidate":
-    case "hidden":
     case "ismap":
     case "itemscope":
     case "loop":
