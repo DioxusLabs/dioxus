@@ -240,7 +240,7 @@ export class NativeInterpreter extends JSChannel_ {
     }
   }
 
-  setFocus(id: NodeId, focus: boolean) {
+  setFocus(id: NodeId, focus: boolean): boolean {
     const node = this.nodes[id];
 
     if (node instanceof HTMLElement) {
@@ -249,7 +249,9 @@ export class NativeInterpreter extends JSChannel_ {
       } else {
         node.blur();
       }
+      return true;
     }
+    return false;
   }
 
   setPointerCapture(id: NodeId, pointerId: number): boolean {
