@@ -720,7 +720,12 @@ mod struct_info {
                         (Ok(old_ref), Ok(new_ref)) => {
                             let old_value: &_ = &*old_ref;
                             let new_value: &_ = &*new_ref;
-                            (&old_value).compare(&&new_value)
+                            // If both props read the same underlying value, writes to
+                            // that value have already notified subscribers. Treat it as
+                            // equal even when the value is not PartialEq or does not
+                            // compare equal to itself (for example, NaN).
+                            ::core::ptr::eq(old_value, new_value)
+                                || (&old_value).compare(&&new_value)
                         }
                         _ => false,
                     };
