@@ -66,6 +66,7 @@ fn app() -> Element {
         DocumentElements {}
         MergeStyles {}
         SelectMultiple {}
+        StartModule {}
     }
 }
 
@@ -252,6 +253,41 @@ fn SelectMultiple() -> Element {
             option { label: "Value1", value: "1" }
             option { label: "Value2", value: "2" }
         }
+    }
+}
+
+#[component]
+fn StartModule() -> Element {
+    let mut started = use_signal(String::new);
+    rsx! {
+        button {
+            class: "start-module-button",
+            onclick: move |_| async move {
+                let module: String = document::eval(
+                    r#"return URL.createObjectURL(new Blob(["window.startedModuleRuns = (window.startedModuleRuns ?? 0) + 1;"], { type: "text/javascript" }));"#,
+                )
+                .join()
+                .await
+                .unwrap();
+                document::start_module(&module).await.unwrap();
+                document::start_module(&module).await.unwrap();
+                let runs: u32 = document::eval("return window.startedModuleRuns;")
+                    .join()
+                    .await
+                    .unwrap();
+                started.set(runs.to_string());
+            },
+            "Start module"
+        }
+        button {
+            class: "start-missing-module-button",
+            onclick: move |_| async move {
+                let missing = document::start_module("/no-such-module.mjs").await;
+                started.set(if missing.is_err() { "refused" } else { "started" }.to_string());
+            },
+            "Start missing module"
+        }
+        div { class: "start-module-result", "{started}" }
     }
 }
 
