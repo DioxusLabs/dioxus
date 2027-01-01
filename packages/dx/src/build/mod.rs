@@ -15,6 +15,7 @@ mod apple;
 mod web;
 mod windows;
 
+mod asset_cache;
 mod assets;
 mod builder;
 mod context;

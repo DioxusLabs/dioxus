@@ -28,6 +28,37 @@ pub const RESIZED_PNG_ASSET: Asset =
 pub const AVIF_ASSET: Asset = asset!("/assets/image.png", AssetOptions::image().with_format(ImageFormat::Avif));
 ```
 
+### Symlinked assets and sandboxed builds
+
+By default, `asset!`, `option_asset!` and `#[css_module]` follow symlinks, require
+the resolved asset to be inside the crate or its `OUT_DIR`, and record an absolute path.
+For a Bazel or Buck2 symlink tree, set `MANGANIS_ASSET_ROOT` when compiling. For example,
+from the workspace root with a package named `app` in `app/`:
+
+```sh
+MANGANIS_ASSET_ROOT="$PWD" dx serve --package app
+```
+
+`asset!("/assets/style.css")` now records `app/assets/style.css`,
+even if the file is a symlink to a shared stylesheet outside the crate. Containment is
+checked **lexically** after normalizing `.` and `..`, so only use this with trusted trees.
+The path must still be inside the crate or its `OUT_DIR` and below the configured root.
+
+Run `dx` (including separate bundling steps) and unbundled programs from that root,
+with the same relative layout. An empty root disables this mode. A relative root is
+interpreted from rustc's working directory, which can differ for path dependencies.
+Use an absolute root if Cargo invokes rustc from multiple directories. If your sandbox
+runs every compiler invocation from the same root, prefer `MANGANIS_ASSET_ROOT=.`
+so the tracked environment value in compiler fingerprints is also reproducible.
+For `dx serve`, ensure external symlink targets are watched too, e.g. via
+`[web.watcher].watch_path`. Hashed outputs include the recorded path in their hash
+so links can reload independently. As usual, give assets without hash suffixes
+unique output names.
+
+Crates in Cargo's registry or Git checkout cache keep the default absolute paths
+unless an absolute root includes them. To make those paths reproducible too, vendor
+the dependencies under the root.
+
 ## option_asset
 
 If you have assets that may not always be bundled, you can fall back gracefully with `option_asset!`:

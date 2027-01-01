@@ -1,11 +1,10 @@
-use crate::{AssetParseError, PathResolver, linker::generate_link_section};
+use crate::{
+    ASSET_ROOT_ENV, AssetParseError, PathResolver, ResolvedAsset, linker::generate_link_section,
+};
 use macro_string::MacroString;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, quote};
-use std::{
-    hash::{DefaultHasher, Hash, Hasher},
-    path::{Path, PathBuf},
-};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use syn::{
     Token,
     parse::{Parse, ParseStream},
@@ -17,7 +16,7 @@ pub struct AssetParser {
     pub(crate) path_expr: proc_macro2::TokenStream,
 
     /// The asset itself
-    pub(crate) asset: Result<PathBuf, AssetParseError>,
+    pub(crate) asset: Result<ResolvedAsset, AssetParseError>,
 
     /// The source of the trailing options
     pub(crate) options: TokenStream2,
@@ -45,7 +44,7 @@ impl Parse for AssetParser {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         // And then parse the options
         let (MacroString(src), path_expr) = input.call(crate::parse_with_tokens)?;
-        let asset = PathResolver::new(&src, &path_expr.span()).resolve();
+        let asset = PathResolver::new(&src, &path_expr.span()).resolve_asset();
         let _comma = input.parse::<Token![,]>();
         let options = input.parse()?;
 
@@ -63,7 +62,6 @@ impl ToTokens for AssetParser {
     //   - It needs the hashed contents of the file, the file path, and the file options
     //   - Most of this is just forwarding the input, the only thing that the macro needs to do is hash the file contents
     // 2) A bundler that supports manganis (currently just dioxus-cli)
-    //   - The macro needs to output the absolute path to the asset for the bundler to find later
     //   - It also needs to serialize the bundled asset along with the asset options for the bundler to use later
     fn to_tokens(&self, tokens: &mut proc_macro2::TokenStream) {
         match self.asset.as_ref() {
@@ -74,8 +72,18 @@ impl ToTokens for AssetParser {
 }
 
 impl AssetParser {
-    pub(crate) fn expand_asset_tokens(&self, asset: &Path) -> proc_macro2::TokenStream {
-        let asset_string = asset.to_string_lossy();
+    fn track_asset_root() -> TokenStream2 {
+        // Cargo needs the read in the caller's dep-info. Keep it out of const MIR, which
+        // rustc serializes into library metadata along with any absolute path literals.
+        quote! {
+            fn __track_manganis_asset_root() {
+                let _ = ::core::option_env!(#ASSET_ROOT_ENV);
+            }
+        }
+    }
+
+    fn expand_asset_tokens(&self, asset: &ResolvedAsset) -> proc_macro2::TokenStream {
+        let asset_string = asset.recorded.to_string_lossy();
         let mut asset_str = proc_macro2::Literal::string(&asset_string);
         asset_str.set_span(self.path_expr.span());
 
@@ -90,21 +98,16 @@ impl AssetParser {
         // if the asset is unhashed
         let link_section = generate_link_section(quote!(__ASSET), &asset_hash);
 
-        // generate the asset::new method to deprecate the `./assets/blah.css` syntax
-        let constructor = if asset.is_relative() {
-            quote! { create_bundled_asset_relative }
-        } else {
-            quote! { create_bundled_asset }
-        };
-
         let options = if self.options.is_empty() {
             quote! { manganis::AssetOptions::builder() }
         } else {
             self.options.clone()
         };
 
+        let track_root = Self::track_asset_root();
         quote! {
             {
+                #track_root
                 // The source is used by the CLI to copy the asset
                 const __ASSET_SOURCE_PATH: &'static str = #asset_str;
                 // The options give the CLI info about how to process the asset
@@ -115,7 +118,7 @@ impl AssetParser {
                 const __ASSET_HASH: &'static str = #asset_hash;
                 // Create the asset that the crate will use. This is used both in the return value and
                 // added to the linker for the bundler to copy later
-                const __ASSET: manganis::BundledAsset = manganis::macro_helpers::#constructor(__ASSET_SOURCE_PATH, __ASSET_OPTIONS);
+                const __ASSET: manganis::BundledAsset = manganis::macro_helpers::create_bundled_asset(__ASSET_SOURCE_PATH, __ASSET_OPTIONS);
 
                 #link_section
 
@@ -133,7 +136,11 @@ impl AssetParser {
                 quote! { ::core::option::Option::Some(#asset_tokens) }
             }
             Err(AssetParseError::DoesNotExist { .. }) => {
-                quote! { ::core::option::Option::<manganis::Asset>::None }
+                let track_root = Self::track_asset_root();
+                quote! {{
+                    #track_root
+                    ::core::option::Option::<manganis::Asset>::None
+                }}
             }
             Err(err) => self.error_tokens(err),
         }

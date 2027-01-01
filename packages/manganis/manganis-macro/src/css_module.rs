@@ -1,13 +1,11 @@
-use crate::{PathResolver, asset::AssetParser};
-use macro_string::MacroString;
+use crate::asset::AssetParser;
 use manganis_core::{create_module_hash, get_class_mappings};
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::Span;
 use quote::{ToTokens, TokenStreamExt, format_ident, quote};
 use syn::{
     Ident, ItemStruct,
     parse::{Parse, ParseStream},
     spanned::Spanned,
-    token::Comma,
 };
 
 pub(crate) struct CssModuleAttribute {
@@ -16,23 +14,10 @@ pub(crate) struct CssModuleAttribute {
 
 impl Parse for CssModuleAttribute {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        // Asset path "/path.css"
-        let (MacroString(src), path_expr) = input.call(crate::parse_with_tokens)?;
-        let asset = PathResolver::new(&src, &path_expr.span()).resolve();
-
-        let _comma = input.parse::<Comma>();
-
-        // Optional options
-        let mut options = input.parse::<TokenStream>()?;
-        if options.is_empty() {
-            options = quote! { manganis::AssetOptions::css_module() }
+        let mut asset_parser = input.parse::<AssetParser>()?;
+        if asset_parser.options.is_empty() {
+            asset_parser.options = quote! { manganis::AssetOptions::css_module() };
         }
-
-        let asset_parser = AssetParser {
-            path_expr,
-            asset,
-            options,
-        };
 
         Ok(Self { asset_parser })
     }
@@ -82,11 +67,11 @@ pub(crate) fn expand_css_module_struct(
         }
     };
 
-    let css = std::fs::read_to_string(asset).expect("Unable to read css module file");
+    let css = std::fs::read_to_string(&asset.source).expect("Unable to read css module file");
 
     let mut values = Vec::new();
 
-    let hash = create_module_hash(asset);
+    let hash = create_module_hash(&asset.recorded);
     let class_mappings = get_class_mappings(css.as_str(), hash.as_str()).expect("Invalid css");
 
     // Generate class struct field tokens.
@@ -161,4 +146,32 @@ fn to_snake_case(input: &str) -> String {
     }
 
     new.replace('-', "_")
+}
+
+#[test]
+fn css_reads_the_source_but_scopes_classes_to_the_recorded_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("style.css");
+    std::fs::write(&source, ".header { color: red; }").unwrap();
+    let recorded = std::path::PathBuf::from("app/assets/style.css");
+    let hash = create_module_hash(&recorded);
+    let attribute = CssModuleAttribute {
+        asset_parser: AssetParser {
+            path_expr: quote!("/assets/style.css"),
+            asset: Ok(crate::ResolvedAsset { source, recorded }),
+            options: quote!(manganis::AssetOptions::css_module()),
+        },
+    };
+    let mut output = proc_macro2::TokenStream::new();
+    expand_css_module_struct(
+        &mut output,
+        &attribute,
+        &syn::parse_quote!(
+            struct Styles;
+        ),
+    );
+    let tokens = output.to_string();
+    assert!(tokens.contains(&format!("header-{hash}")));
+    assert!(tokens.contains("app/assets/style.css"));
+    assert!(!tokens.contains(dir.path().to_str().unwrap()));
 }

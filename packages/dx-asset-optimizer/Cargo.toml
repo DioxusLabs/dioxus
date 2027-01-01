@@ -22,10 +22,8 @@ png = "0.17.16"
 rayon = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-tracing = { workspace = true }
-
-[dev-dependencies]
 tempfile = { workspace = true }
+tracing = { workspace = true }
 
 [lints]
 workspace = true

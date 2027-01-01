@@ -704,10 +704,10 @@ impl AppServer {
     ) -> Result<()> {
         // Make sure to save artifacts regardless of if we're opening the app or not
         match artifacts.build_id {
-            BuildId::PRIMARY => self.client.artifacts = Some(artifacts.clone()),
+            BuildId::PRIMARY => self.client.set_artifacts(artifacts.clone()),
             BuildId::SECONDARY => {
                 if let Some(server) = self.server.as_mut() {
-                    server.artifacts = Some(artifacts.clone());
+                    server.set_artifacts(artifacts.clone());
                 }
             }
             _ => {}

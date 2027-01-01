@@ -7,6 +7,10 @@ fn resolves_existing_asset() {
 
     let optional = OPTIONAL.expect("option_asset! should return Some for existing assets");
     assert_eq!(optional.to_string(), REQUIRED.to_string());
+    assert_eq!(
+        REQUIRED.resolve(),
+        std::path::absolute(REQUIRED.bundled().recorded_source_path()).unwrap()
+    );
 }
 
 #[test]
