@@ -28,6 +28,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+# The edit channel is a plain `ws://` socket on 127.0.0.1, so only the handshake is needed: no TLS.
+tungstenite = { workspace = true }
 wry = { workspace = true, default-features = false, features = ["os-webview"] }
 futures-channel = { workspace = true }
 tokio = { workspace = true, features = [
@@ -75,17 +77,11 @@ objc2 = { workspace = true }
 objc2-foundation = { workspace = true, features = ["NSThread"] }
 objc2-ui-kit = { workspace = true, features = ["UIView", "UIViewController"] }
 
-# use rustls on android
 [target.'cfg(target_os = "android")'.dependencies]
-tungstenite = { workspace = true, features = ["rustls"] }
 jni = "0.21.1"
 ndk = { version = "0.9.0" }
 ndk-sys = { version = "0.6.0" }
 manganis = { workspace = true }
-
-# use native tls on other platforms
-[target.'cfg(not(target_os = "android"))'.dependencies]
-tungstenite = { workspace = true, features = ["native-tls"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true }
