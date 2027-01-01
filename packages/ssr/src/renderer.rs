@@ -148,7 +148,10 @@ impl Renderer {
                         }
                     }
                 }
-                Segment::Node { escape_text } => {
+                Segment::Node {
+                    escape_text,
+                    guard_leading_newline,
+                } => {
                     let escaped = escape_text.should_escape(parent_escaped);
                     let slot = dynamic_nodes
                         .next()
@@ -166,12 +169,12 @@ impl Renderer {
                             }
                         }
                         DynamicNode::Text(text) => {
+                            if *guard_leading_newline && text.value.starts_with('\n') {
+                                // The parser drops one newline after `<pre>`/`<textarea>`/`<listing>`.
+                                writeln!(buf)?;
+                            }
                             if escaped {
-                                write!(
-                                    buf,
-                                    "{}",
-                                    askama_escape::escape(&text.value, askama_escape::Html)
-                                )?;
+                                write!(buf, "{}", escape_html_text(&text.value))?;
                             } else {
                                 write!(buf, "{}", text.value)?;
                             }
@@ -395,5 +398,74 @@ pub(crate) fn write_value_unquoted<W: Write + ?Sized>(
         AttributeValue::Int(value) => write!(buf, "{}", value),
         AttributeValue::Float(value) => write!(buf, "{}", value),
         _ => Ok(()),
+    }
+}
+
+/// Escape text content for HTML. On top of the standard escapes this writes CR as
+/// `&#13;`: the HTML parser would otherwise normalize `\r\n` and `\r` to `\n`,
+/// changing the text length and desyncing markerless hydration. NUL is dropped
+/// (the parser drops it in body text, and `&#0;` becomes U+FFFD).
+pub(crate) fn escape_html_text(text: &str) -> String {
+    let escaped = askama_escape::escape(text, askama_escape::Html).to_string();
+    if escaped.contains(['\r', '\0']) {
+        escaped.replace('\r', "&#13;").replace('\0', "")
+    } else {
+        escaped
+    }
+}
+
+#[cfg(test)]
+mod text_roundtrip_tests {
+    use super::*;
+    use dioxus_core::prelude::*;
+
+    fn render_el(app: fn() -> Element) -> String {
+        let mut dom = VirtualDom::new(app);
+        dom.rebuild_in_place();
+        Renderer::new().render(&dom)
+    }
+
+    // https://github.com/DioxusLabs/dioxus/issues/6194
+    #[test]
+    fn carriage_returns_are_escaped() {
+        fn app() -> Element {
+            let a = String::from("a\r\nb\rc");
+            rsx! { span { "{a}" "x" } }
+        }
+        let html = render_el(app);
+        assert!(!html.contains('\r'), "raw CR in {html:?}");
+        assert!(html.contains("a&#13;\nb&#13;c"), "{html:?}");
+    }
+
+    #[test]
+    fn nul_is_dropped() {
+        fn app() -> Element {
+            let a = String::from("a\0b");
+            rsx! { span { "{a}" } }
+        }
+        assert!(!render_el(app).contains('\0'));
+    }
+
+    #[test]
+    fn dynamic_leading_newline_in_raw_text_elements() {
+        fn app() -> Element {
+            let a = String::from("\nhi");
+            rsx! {
+                pre { "{a}" }
+                textarea { "{a}" }
+            }
+        }
+        let html = render_el(app);
+        assert!(html.contains("<pre>\n\nhi</pre>"), "{html:?}");
+        assert!(html.contains("<textarea>\n\nhi</textarea>"), "{html:?}");
+    }
+
+    #[test]
+    fn dynamic_without_leading_newline_unchanged() {
+        fn app() -> Element {
+            let a = String::from("hi");
+            rsx! { pre { "{a}" } }
+        }
+        assert!(render_el(app).contains("<pre>hi</pre>"));
     }
 }

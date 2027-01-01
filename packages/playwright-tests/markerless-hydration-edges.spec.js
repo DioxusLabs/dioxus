@@ -328,3 +328,28 @@ test("raw-text elements with a leading newline hydrate and update correctly", as
   await expect(pre).toContainText("CHANGED");
   await expect(pre).not.toContainText("CODE");
 });
+
+// Regression for https://github.com/DioxusLabs/dioxus/issues/6194.
+test("CR in adjacent text hydrates and updates the right node", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(URL);
+  await page.waitForTimeout(2000);
+  await page.locator("#cr-text-update").click();
+  await expect(page.locator("#cr-text")).toHaveText(/^\s*B$/);
+  await expect(page.locator("#cr-text")).not.toContainText("b");
+  expect(errors).toEqual([]);
+});
+
+test("dynamic leading newline in pre hydrates and updates", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(URL);
+  await page.waitForTimeout(2000);
+  await page.locator("#pre-dyn-newline-update").click();
+  const pre = page.locator("#pre-dyn-newline");
+  await expect(pre).toContainText("SECOND");
+  await expect(pre).not.toContainText("second");
+  await expect(pre).toContainText("first");
+  expect(errors).toEqual([]);
+});
