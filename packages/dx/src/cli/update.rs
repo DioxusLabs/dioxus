@@ -72,7 +72,7 @@ impl SelfUpdate {
             let force = self.force || self.version.is_some();
             let latest = match self.version {
                 Some(version) => repo
-                    .get_release_version(&version)
+                    .get_release_version(&release_tag(&version))
                     .context("Failed to fetch release by tag")?,
                 None => repo
                     .get_latest_release()
@@ -215,6 +215,17 @@ impl SelfUpdate {
     }
 }
 
+/// Get the git tag for a requested version.
+///
+/// Release tags start with a `v`, but `dx self-update --list` prints versions without it.
+fn release_tag(version: &str) -> String {
+    if version.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("v{version}")
+    } else {
+        version.to_string()
+    }
+}
+
 /// Check against the github release list to see if the currently released `dx` version is
 /// more up-to-date than our own.
 ///
@@ -256,4 +267,17 @@ pub fn log_if_cli_could_update() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_tag_accepts_versions_with_and_without_prefix() {
+        assert_eq!(release_tag("0.7.0-rc.2"), "v0.7.0-rc.2");
+        assert_eq!(release_tag("v0.7.0-rc.2"), "v0.7.0-rc.2");
+        // Anything that isn't a version number is passed through as a literal tag.
+        assert_eq!(release_tag("nightly"), "nightly");
+    }
 }
