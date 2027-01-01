@@ -1702,6 +1702,9 @@ attribute_group! {
     /// <https://developer.mozilla.org/en-US/docs/Web/SVG/Attribute/arabic-form>
     arabic_form: "arabic-form";
 
+    /// <https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Attributes/aria-hidden>
+    aria_hidden: "aria-hidden";
+
     /// <https://developer.mozilla.org/en-US/docs/Web/SVG/Attribute/ascent>
     ascent;
 
