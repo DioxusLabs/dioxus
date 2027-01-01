@@ -23,19 +23,19 @@ pub(crate) enum AndroidHost {
         /// The `androidx.games:games-activity` version matching the crate's C++ sources.
         version: String,
     },
-    /// An activity containing a `RustView`, implemented by `winit-android-view` or by the app.
+    /// An activity containing a `RustView`, implemented by `windo-android-view` or by the app.
     RustView,
 }
 
 const TAO: &str = "tao";
 const ANDROID_ACTIVITY: &str = "android-activity";
-const WINIT_ANDROID_VIEW: &str = "winit-android-view";
+const WINDO_ANDROID_VIEW: &str = "windo-android-view";
 /// This needs the Java library from its repository. It isn't a host crate, because an app can use it
 /// for some of its views in an activity that another crate owns.
 const ANDROID_VIEW: &str = "android-view";
 
 /// Crates that own the app's activity.
-const HOST_CRATES: [&str; 3] = [TAO, ANDROID_ACTIVITY, WINIT_ANDROID_VIEW];
+const HOST_CRATES: [&str; 3] = [TAO, ANDROID_ACTIVITY, WINDO_ANDROID_VIEW];
 
 /// The host and view crates that were compiled in a build, by name. If there are several versions of
 /// a crate, only the newest is kept.
@@ -360,7 +360,7 @@ mod tests {
             AndroidHost::Wry
         );
         assert_eq!(
-            hosts(&[view, ("winit-android-view", "0.1.0", &[])])
+            hosts(&[view, ("windo-android-view", "0.1.0", &[])])
                 .detect(None)
                 .unwrap(),
             AndroidHost::RustView
