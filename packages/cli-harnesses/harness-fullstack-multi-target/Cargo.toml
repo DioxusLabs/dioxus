@@ -14,6 +14,3 @@ web=["dioxus/web"]
 desktop=["dioxus/desktop"]
 mobile=["dioxus/mobile"]
 server=["dioxus/server"]
-
-[lints]
-workspace = true

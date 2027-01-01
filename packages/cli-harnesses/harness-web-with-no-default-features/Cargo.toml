@@ -11,6 +11,3 @@ dioxus = { workspace = true }
 [features]
 default=["other"]
 other=[]
-
-[lints]
-workspace = true

@@ -8,6 +8,3 @@ publish = false
 [dependencies]
 
 [features]
-
-[lints]
-workspace = true

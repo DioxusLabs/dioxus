@@ -30,9 +30,13 @@ pub(crate) enum AndroidHost {
 const TAO: &str = "tao";
 const ANDROID_ACTIVITY: &str = "android-activity";
 const WINDO_ANDROID_VIEW: &str = "windo-android-view";
-/// This needs the Java library from its repository. It isn't a host crate, because an app can use it
+/// This needs the matching version of its Java library. It isn't a host crate, because an app can use it
 /// for some of its views in an activity that another crate owns.
 const ANDROID_VIEW: &str = "android-view";
+/// The Maven Central module containing the Java half of `android-view`. Each release has the same
+/// version as the crate.
+const RUST_VIEW_MODULE: &str = "com.nicoburns:rustview";
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
 /// Crates that own the app's activity.
 const HOST_CRATES: [&str; 3] = [TAO, ANDROID_ACTIVITY, WINDO_ANDROID_VIEW];
@@ -106,13 +110,14 @@ impl ActiveAndroidHosts {
         }
     }
 
-    /// The JitPack module containing the Java half of `android-view`, at the commit that `Cargo.lock`
-    /// resolved. This is an error if the crate is active but isn't a git dependency on GitHub.
-    pub(crate) fn rust_view_library(&self, lockfile: &str) -> Result<Option<JitpackLibrary>> {
+    /// The Java half of `android-view`: the same version from Maven Central if the crate is from
+    /// crates.io, or the commit that `Cargo.lock` resolved from JitPack if it's a git dependency on
+    /// GitHub. This is an error if the crate is active but has any other source.
+    pub(crate) fn rust_view_library(&self, lockfile: &str) -> Result<Option<JavaLibrary>> {
         self.0
             .get(ANDROID_VIEW)
             .map(|krate| {
-                krate.jitpack_library(lockfile).with_context(|| {
+                krate.rust_view_library(lockfile).with_context(|| {
                     format!(
                         "Can't add the Java library for `{ANDROID_VIEW}` automatically. Make sure that \
                         it's in `gradle_dependencies` in the [android] section of your Dioxus.toml"
@@ -179,11 +184,18 @@ impl HostCrate {
         find_game_activity_version(&source).map(Some)
     }
 
-    fn jitpack_library(&self, lockfile: &str) -> Result<JitpackLibrary> {
+    fn rust_view_library(&self, lockfile: &str) -> Result<JavaLibrary> {
         // Package IDs look like `git+https://github.com/owner/repo?branch=main#name@0.1.0`. The lock
         // file has the same URL followed by the commit.
         let source = self.package_id.split('#').next().unwrap_or_default();
-        let (owner, repo) = github_repo(source).context("It isn't a git dependency on GitHub")?;
+        if source == CRATES_IO {
+            return Ok(JavaLibrary {
+                module: RUST_VIEW_MODULE.to_string(),
+                version: self.version.to_string(),
+            });
+        }
+        let (owner, repo) =
+            github_repo(source).context("It isn't from crates.io or a git dependency on GitHub")?;
 
         let lockfile: toml::Table =
             toml::from_str(lockfile).context("Failed to parse Cargo.lock")?;
@@ -197,7 +209,7 @@ impl HostCrate {
             .find_map(|(url, commit)| (url == source).then_some(commit))
             .context("Its commit isn't in Cargo.lock")?;
 
-        Ok(JitpackLibrary {
+        Ok(JavaLibrary {
             module: format!("com.github.{owner}:{repo}"),
             // JitPack's short form of a commit
             version: commit.chars().take(10).collect(),
@@ -205,10 +217,10 @@ impl HostCrate {
     }
 }
 
-/// A library that JitPack builds from a GitHub repository.
+/// A Java library in a Maven repository.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct JitpackLibrary {
-    /// The Maven group and artifact, e.g. `com.github.owner:repo`.
+pub(crate) struct JavaLibrary {
+    /// The group and artifact, e.g. `com.github.owner:repo`.
     pub(crate) module: String,
     pub(crate) version: String,
 }
@@ -269,12 +281,12 @@ mod tests {
     use super::*;
 
     fn hosts(crates: &[(&str, &str, &[&str])]) -> ActiveAndroidHosts {
+        hosts_from(CRATES_IO, crates)
+    }
+
+    fn hosts_from(source: &str, crates: &[(&str, &str, &[&str])]) -> ActiveAndroidHosts {
         let mut hosts = ActiveAndroidHosts::default();
         for (name, version, features) in crates {
-            let source = match *name == ANDROID_VIEW {
-                true => "git+https://github.com/owner/repo.git?branch=main",
-                false => "registry+https://github.com/rust-lang/crates.io-index",
-            };
             let artifact = serde_json::json!({
                 "package_id": format!("{source}#{name}@{version}"),
                 "manifest_path": format!("/registry/{name}-{version}/Cargo.toml"),
@@ -368,8 +380,29 @@ mod tests {
     }
 
     #[test]
+    fn finds_released_java_library() {
+        let view = ("android-view", "0.2.0-beta.1", &[][..]);
+        assert_eq!(
+            hosts(&[view]).rust_view_library("").unwrap(),
+            Some(JavaLibrary {
+                module: "com.nicoburns:rustview".to_string(),
+                version: "0.2.0-beta.1".to_string(),
+            })
+        );
+        assert!(
+            hosts_from("path+file:///android-view", &[view])
+                .rust_view_library("")
+                .is_err()
+        );
+        assert_eq!(hosts(&[]).rust_view_library("").unwrap(), None);
+    }
+
+    #[test]
     fn finds_locked_java_library() {
-        let hosts = hosts(&[("android-view", "0.1.0", &[])]);
+        let hosts = hosts_from(
+            "git+https://github.com/owner/repo.git?branch=main",
+            &[("android-view", "0.1.0", &[])],
+        );
         let lockfile = |query: &str| {
             format!(
                 "[[package]]\nname = \"android-view\"\nversion = \"0.1.0\"\n\
@@ -379,7 +412,7 @@ mod tests {
 
         assert_eq!(
             hosts.rust_view_library(&lockfile("?branch=main")).unwrap(),
-            Some(JitpackLibrary {
+            Some(JavaLibrary {
                 module: "com.github.owner:repo".to_string(),
                 version: "681141c669".to_string(),
             })

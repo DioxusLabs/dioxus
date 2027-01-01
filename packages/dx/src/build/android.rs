@@ -58,7 +58,7 @@
 //! ```
 //! Notice that we *could* feasibly build this ourselves :)
 
-use super::android_host::{ActiveAndroidHosts, AndroidHost, JitpackLibrary};
+use super::android_host::{ActiveAndroidHosts, AndroidHost, JavaLibrary};
 use crate::BuildRequest;
 use crate::{BuildContext, Result};
 use anyhow::{Context, bail};
@@ -1026,7 +1026,7 @@ impl BuildRequest {
         let lockfile = std::fs::read_to_string(&lockfile)
             .with_context(|| format!("Failed to read {}", lockfile.display()))?;
 
-        let JitpackLibrary { module, version } = match hosts.rust_view_library(&lockfile) {
+        let JavaLibrary { module, version } = match hosts.rust_view_library(&lockfile) {
             Ok(Some(library)) => library,
             Ok(None) => return Ok(()),
             Err(err) => {

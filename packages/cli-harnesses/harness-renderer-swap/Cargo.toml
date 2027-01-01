@@ -13,6 +13,3 @@ default=["desktop", "server"]
 desktop=["dioxus/desktop"]
 native=["dioxus/native"]
 server=["dioxus/server"]
-
-[lints]
-workspace = true

@@ -12,6 +12,3 @@ dioxus = { workspace = true, features = ["fullstack"] }
 default=["native", "server"]
 native=["dioxus/native"]
 server=["dioxus/server"]
-
-[lints]
-workspace = true
