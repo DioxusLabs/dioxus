@@ -1,7 +1,7 @@
 // The root interpreter class that holds state about the mapping between DOM and VirtualDom
 // This always lives in the JS side of things, and is extended by the native and web interpreters
 
-import { setAttributeInner } from "./set_attribute";
+import { clearAttributeStyles, setAttributeInner } from "./set_attribute";
 
 export type NodeId = number;
 
@@ -318,6 +318,13 @@ export class BaseInterpreter {
           break;
         case "dangerous_inner_html":
           node.innerHTML = "";
+          break;
+        case "style":
+          setAttributeInner(node, "style", "", "");
+          if (!node.style || node.style.length === 0) {
+            node.removeAttribute("style");
+          }
+          clearAttributeStyles(node);
           break;
         default:
           node.removeAttribute(field);

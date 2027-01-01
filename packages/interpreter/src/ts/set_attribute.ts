@@ -1,5 +1,27 @@
 // A unified interface for setting attributes on a node
 
+// The property names the `style` attribute last declared on a node.
+// Anything else in the block is foreign - a `style`-namespace write
+// (`background: "red"` in rsx), or a declaration inherited from the
+// template this node was cloned from - and must survive an attribute
+// write. Attribute-owned declarations must not.
+const attributeStyles = new WeakMap<Element, Set<string>>();
+let styleScratch: HTMLElement | undefined;
+
+// Lazily create the scratch element used to expand style shorthands into the
+// longhand names a CSSStyleDeclaration enumerates, without touching `document`
+// at module load time.
+function getStyleScratch(node: Element): HTMLElement {
+  if (!styleScratch) {
+    styleScratch = (node.ownerDocument ?? document).createElement("div");
+  }
+  return styleScratch;
+}
+
+export function clearAttributeStyles(node: Element) {
+  attributeStyles.delete(node);
+}
+
 // this function should try and stay fast, if possible
 export function setAttributeInner(
   node: HTMLElement,
@@ -9,7 +31,24 @@ export function setAttributeInner(
 ) {
   // we support a single namespace by default: style
   if (ns === "style") {
+    if (!node.style) {
+      return;
+    }
     node.style.setProperty(field, value);
+    // A namespaced write is foreign relative to the `style` attribute, so it
+    // must not be treated as attribute-owned by future attribute writes.
+    // Drop it and every longhand a shorthand expands to from the remembered
+    // ownership set (if any) to preserve it.
+    const owned = attributeStyles.get(node);
+    if (owned) {
+      const scratch = getStyleScratch(node);
+      scratch.style.cssText = "";
+      scratch.style.setProperty(field, value);
+      for (let i = 0; i < scratch.style.length; i++) {
+        owned.delete(scratch.style[i]);
+      }
+      owned.delete(field);
+    }
     return;
   }
 
@@ -64,24 +103,47 @@ export function setAttributeInner(
       node.innerHTML = value;
       break;
 
-    case "style":
-      // Save the existing styles
-      const existingStyles: Record<string, string> = {};
-
+    case "style": {
+      if (!node.style) {
+        node.setAttribute(field, value);
+        break;
+      }
+      // Only declarations this attribute did not write last time are saved;
+      // the first write on a node treats the whole block as foreign, which
+      // is the old behaviour. Pending-substitution longhands from a `var()`
+      // shorthand read back as "", so only snapshot real values and keep their
+      // priority to preserve `!important`.
+      const previous = attributeStyles.get(node);
+      const foreign: Record<string, [string, string]> = {};
       for (let i = 0; i < node.style.length; i++) {
         const prop = node.style[i];
-        existingStyles[prop] = node.style.getPropertyValue(prop);
+        if (previous === undefined || !previous.has(prop)) {
+          const val = node.style.getPropertyValue(prop);
+          if (val !== "") {
+            foreign[prop] = [val, node.style.getPropertyPriority(prop)];
+          }
+        }
       }
       // Override all styles
       node.setAttribute(field, value);
-      // Restore the old styles
-      for (const prop in existingStyles) {
+      // Track which properties the new value actually set. Membership in
+      // `node.style` covers pending-substitution longhands whose value reads
+      // back as "".
+      const applied = new Set<string>();
+      for (let i = 0; i < node.style.length; i++) {
+        applied.add(node.style[i]);
+      }
+      // Restore the foreign styles
+      for (const prop in foreign) {
         // If it wasn't overridden, restore it
-        if (!node.style.getPropertyValue(prop)) {
-          node.style.setProperty(prop, existingStyles[prop]);
+        if (!applied.has(prop)) {
+          const [val, priority] = foreign[prop];
+          node.style.setProperty(prop, val, priority);
         }
       }
+      attributeStyles.set(node, applied);
       break;
+    }
 
     case "multiple":
       setAttributeDefault(node, field, value);
