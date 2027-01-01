@@ -10,6 +10,8 @@ Please be careful when executing JavaScript code with `eval`. You should only ex
 
 </div>
 
+> **Content Security Policy (CSP):** On web targets, `document::eval` executes JavaScript strings via the `Function` constructor, which requires `'unsafe-eval'` in `script-src`. For applications deployed under a strict CSP without `'unsafe-eval'`, prefer typed `web-sys` or `wasm-bindgen` bindings instead.
+
 ```rust
 use dioxus::prelude::*;
 

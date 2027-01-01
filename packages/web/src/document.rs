@@ -121,9 +121,8 @@ impl Document for WebDocument {
 
     /// Set the title of the document
     fn set_title(&self, title: String) {
-        let myself = self.clone();
         queue_effect(move || {
-            myself.eval(format!("document.title = {title:?};"));
+            browser_document().set_title(&title);
         });
     }
 
@@ -164,13 +163,17 @@ impl Document for WebDocument {
     }
 }
 
+fn browser_document() -> web_sys::Document {
+    let window = web_sys::window().expect("no global `window` exists");
+    window.document().expect("should have a document on window")
+}
+
 fn append_element_to_head(
     local_name: &str,
     attributes: &Vec<(&'static str, String)>,
     text_content: Option<&str>,
 ) -> Result<(), JsValue> {
-    let window = web_sys::window().expect("no global `window` exists");
-    let document = window.document().expect("should have a document on window");
+    let document = browser_document();
     let head = document.head().expect("document should have a head");
 
     let element = document.create_element(local_name)?;
