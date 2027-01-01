@@ -230,7 +230,7 @@ export class NativeInterpreter extends JSChannel_ {
     id: NodeId
   ): { type: string; origin: number[]; size: number[] } | undefined {
     const node = this.nodes[id];
-    if (node instanceof HTMLElement) {
+    if (node instanceof Element) {
       const rect = node.getBoundingClientRect();
       return {
         type: "GetClientRect",
