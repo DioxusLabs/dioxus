@@ -76,34 +76,32 @@ async fn check_project_and_report(build: &BuildRequest) -> Result<()> {
 
 /// Check a list of files and report the issues.
 async fn check_files_and_report(files_to_check: Vec<PathBuf>) -> Result<()> {
-    let issue_reports = files_to_check
+    let results = files_to_check
         .into_iter()
         .filter(|file| file.components().all(|f| f.as_os_str() != "target"))
         .map(|path| async move {
             let _path = path.clone();
             let res = tokio::spawn(async move {
-                tokio::fs::read_to_string(&_path)
-                    .await
-                    .map(|contents| dioxus_check::check_file(_path, &contents))
+                let contents = tokio::fs::read_to_string(&_path).await?;
+                anyhow::Ok(dioxus_check::try_check_file(_path, &contents)?)
             })
-            .await;
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|res| res);
 
-            if res.is_err() {
-                tracing::error!("error checking file: {}", path.display());
+            if let Err(err) = &res {
+                tracing::error!("error checking file {}: {err}", path.display());
             }
 
-            res
+            res.ok()
         })
         .collect::<FuturesUnordered<_>>()
         .collect::<Vec<_>>()
         .await;
 
-    // remove error results which we've already printed
-    let issue_reports = issue_reports
-        .into_iter()
-        .flatten()
-        .flatten()
-        .collect::<Vec<_>>();
+    // Files that could not be read or parsed have already been reported above
+    let failed_files = results.iter().filter(|res| res.is_none()).count();
+    let issue_reports = results.into_iter().flatten().collect::<Vec<_>>();
 
     let total_issues = issue_reports.iter().map(|r| r.issues.len()).sum::<usize>();
 
@@ -113,13 +111,30 @@ async fn check_files_and_report(files_to_check: Vec<PathBuf>) -> Result<()> {
         }
     }
 
-    match total_issues {
-        0 => {
+    check_summary(total_issues, failed_files)
+}
+
+/// Summarize a check run. Any issue, or any file that could not be checked, is an error.
+fn check_summary(total_issues: usize, failed_files: usize) -> Result<()> {
+    let issues = match total_issues {
+        0 => None,
+        1 => Some("1 issue found".to_string()),
+        n => Some(format!("{n} issues found")),
+    };
+    let failed = match failed_files {
+        0 => None,
+        1 => Some("1 file could not be checked".to_string()),
+        n => Some(format!("{n} files could not be checked")),
+    };
+
+    match (issues, failed) {
+        (None, None) => {
             tracing::info!("No issues found.");
             Ok(())
         }
-        1 => Err(anyhow!("1 issue found.")),
-        _ => Err(anyhow!("{total_issues} issues found.")),
+        (Some(issues), None) => Err(anyhow!("{issues}.")),
+        (None, Some(failed)) => Err(anyhow!("{failed}.")),
+        (Some(issues), Some(failed)) => Err(anyhow!("{issues}, and {failed}.")),
     }
 }
 
@@ -128,5 +143,27 @@ pub(crate) fn collect_rs_files(folder: &Path, files: &mut Vec<PathBuf>) {
         if entry.path().extension() == Some("rs".as_ref()) {
             files.push(entry.path().to_path_buf());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_fails_when_a_file_could_not_be_checked() {
+        assert!(check_summary(0, 0).is_ok());
+        assert_eq!(
+            check_summary(0, 1).unwrap_err().to_string(),
+            "1 file could not be checked."
+        );
+        assert_eq!(
+            check_summary(2, 3).unwrap_err().to_string(),
+            "2 issues found, and 3 files could not be checked."
+        );
+        assert_eq!(
+            check_summary(1, 0).unwrap_err().to_string(),
+            "1 issue found."
+        );
     }
 }

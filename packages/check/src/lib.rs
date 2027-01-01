@@ -31,16 +31,24 @@ impl VisitHooks {
 /// # Panics
 ///
 /// Panics if `file_content` cannot be parsed as a Rust source file.
+/// Use [`try_check_file`] to get the parse error instead.
 pub fn check_file(path: PathBuf, file_content: &str) -> IssueReport {
-    let file = syn::parse_file(file_content).unwrap();
+    try_check_file(path, file_content).unwrap()
+}
+
+/// Checks a Dioxus file for issues.
+///
+/// Returns an error if `file_content` cannot be parsed as a Rust source file.
+pub fn try_check_file(path: PathBuf, file_content: &str) -> syn::Result<IssueReport> {
+    let file = syn::parse_file(file_content)?;
     let mut visit_hooks = VisitHooks::new();
     visit_hooks.visit_file(&file);
-    IssueReport::new(
+    Ok(IssueReport::new(
         path,
         std::env::current_dir().unwrap_or_default(),
         file_content.to_string(),
         visit_hooks.issues,
-    )
+    ))
 }
 
 #[allow(unused)]
@@ -317,6 +325,17 @@ mod tests {
         let report = check_file("app.rs".into(), contents);
 
         assert_eq!(report.issues, vec![]);
+    }
+
+    #[test]
+    fn test_unparsable_file_returns_error() {
+        let contents = indoc! {r#"
+            pub mod stores {
+                let invalid syntax here
+            }
+        "#};
+
+        assert!(try_check_file("app.rs".into(), contents).is_err());
     }
 
     #[test]
