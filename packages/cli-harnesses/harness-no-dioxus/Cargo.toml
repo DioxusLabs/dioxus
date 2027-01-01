@@ -11,3 +11,6 @@ anyhow = { workspace = true, optional = true }
 [features]
 web=["dep:anyhow"]
 server=[]
+
+[lints]
+workspace = true

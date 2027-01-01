@@ -9,3 +9,6 @@ publish = false
 dioxus = { workspace = true, features = ["web"] }
 
 [features]
+
+[lints]
+workspace = true
