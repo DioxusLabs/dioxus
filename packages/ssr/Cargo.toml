@@ -9,6 +9,7 @@ repository = "https://github.com/DioxusLabs/dioxus/"
 keywords = ["dom", "ui", "gui", "react", "ssr"]
 
 [dependencies]
+dioxus-html = { workspace = true }
 dioxus-vdom = { workspace = true, features = ["serialize"] }
 askama_escape = { workspace = true }
 rustc-hash = { workspace = true }
