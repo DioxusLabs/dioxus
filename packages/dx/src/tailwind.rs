@@ -193,9 +193,11 @@ impl TailwindCli {
 
         // Download then extract tailwindcss.
         let bytes = crate::http_client::client()
-            .get(url)
+            .get(&url)
             .send()
             .await?
+            .error_for_status()
+            .with_context(|| format!("failed to download tailwindcss@{} from {url}", self.version))?
             .bytes()
             .await?;
 
