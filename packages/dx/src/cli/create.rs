@@ -95,10 +95,7 @@ impl Create {
                 tag: self.tag,
                 ..Default::default()
             },
-            verbose: crate::logging::VERBOSITY
-                .get()
-                .map(|f| f.verbose)
-                .unwrap_or(false),
+            verbose: crate::VERBOSITY.get().map(|f| f.verbose).unwrap_or(false),
             ..Default::default()
         };
 

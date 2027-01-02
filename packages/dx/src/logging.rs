@@ -29,12 +29,9 @@
 //! - set `dx config set disable-telemetry true`
 //!
 
-use crate::component::ComponentCommand;
-use crate::{BundleFormat, CliSettings, Workspace};
-use crate::{Cli, Commands, Verbosity, dx_build_info::GIT_COMMIT_HASH_SHORT, serve::ServeUpdate};
+use crate::{BundleFormat, CliSettings, Workspace, dx_build_info::GIT_COMMIT_HASH_SHORT};
 use anyhow::{Context, Error, Result, bail};
 use cargo_metadata::diagnostic::{Diagnostic, DiagnosticLevel};
-use clap::Parser;
 use dioxus_cli_telemetry::TelemetryEventData;
 use dx_wire_format::StructuredOutput;
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -42,8 +39,9 @@ use futures_util::FutureExt;
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::{any::Any, io::Read, pin::Pin, str::FromStr, sync::Arc, time::SystemTime};
-use std::{borrow::Cow, sync::OnceLock};
+use std::{
+    any::Any, borrow::Cow, io::Read, path::PathBuf, str::FromStr, sync::Arc, time::SystemTime,
+};
 use std::{
     collections::HashMap,
     env,
@@ -67,10 +65,12 @@ use uuid::Uuid;
 const LOG_ENV: &str = "DIOXUS_LOG";
 const DX_SRC_FLAG: &str = "dx_src";
 
-pub static VERBOSITY: OnceLock<Verbosity> = OnceLock::new();
-
-pub fn verbosity_or_default() -> Verbosity {
-    crate::VERBOSITY.get().cloned().unwrap_or_default()
+pub(crate) struct TraceOptions {
+    pub(crate) verbose: bool,
+    pub(crate) trace: bool,
+    pub(crate) json_output: bool,
+    pub(crate) log_to_file: Option<PathBuf>,
+    pub(crate) is_serve_cmd: bool,
 }
 
 /// A custom layer that wraps our special interception logic based on the mode of the CLI and its verbosity.
@@ -118,28 +118,26 @@ struct SavedLocation {
     column: u32,
 }
 
-/// A trait that emits an anonymous JSON representation of the object, suitable for telemetry.
-pub(crate) trait Anonymized {
-    fn anonymized(&self) -> serde_json::Value;
-}
-
 impl TraceController {
-    /// Initialize the CLI and set up the tracing infrastructure
+    /// Set up the tracing infrastructure and run the CLI.
     ///
     /// This captures panics and flushes telemetry to a file after the CLI has run.
     ///
     /// We pass the TraceController around the CLI in a few places, namely the serve command so the TUI
     /// can access things like the logs.
-    pub async fn main(
-        run_app: impl FnOnce(Commands, Self) -> Pin<Box<dyn Future<Output = Result<StructuredOutput>>>>,
+    pub async fn main<F: Future<Output = Result<StructuredOutput>>>(
+        options: TraceOptions,
+        invoked_event: TelemetryEventData,
+        run_app: impl FnOnce(Self) -> F,
     ) -> StructuredOutput {
-        let args = Cli::parse();
+        let TraceOptions {
+            verbose,
+            trace,
+            json_output,
+            log_to_file,
+            is_serve_cmd,
+        } = options;
         let tui_active = Arc::new(AtomicBool::new(false));
-        let is_serve_cmd = matches!(args.action, Commands::Serve(_));
-
-        VERBOSITY
-            .set(args.verbosity.clone())
-            .expect("verbosity should only be set once");
 
         // Set up a basic env-based filter for the logs
         let env_filter = match env::var(LOG_ENV) {
@@ -149,11 +147,7 @@ impl TraceController {
             ),
             _ => EnvFilter::new(format!(
                 "error,dx={our_level},dioxus_cli={our_level},manganis_cli_support={our_level},wasm_split_cli={our_level},subsecond_cli_support={our_level}",
-                our_level = if args.verbosity.verbose {
-                    "debug"
-                } else {
-                    "info"
-                }
+                our_level = if verbose { "debug" } else { "info" }
             )),
         };
 
@@ -167,7 +161,7 @@ impl TraceController {
         // If the json is disabled, we filter it completely so it doesn't show up in the logs
         let json_filter = tracing_subscriber::filter::filter_fn(move |meta| {
             if meta.fields().len() == 1 && meta.fields().iter().next().unwrap().name() == "json" {
-                return args.verbosity.json_output;
+                return json_output;
             }
             true
         });
@@ -177,11 +171,11 @@ impl TraceController {
             .with_target(false)
             .fmt_fields(
                 format::debug_fn(move |writer, field, value| {
-                    if field.name() == "json" && !args.verbosity.json_output {
+                    if field.name() == "json" && !json_output {
                         return Ok(());
                     }
 
-                    if field.name() == "dx_src" && !args.verbosity.verbose {
+                    if field.name() == "dx_src" && !verbose {
                         return Ok(());
                     }
 
@@ -197,7 +191,7 @@ impl TraceController {
 
         // If json output is enabled, we want to format the output as JSON
         // When running in interactive mode (of which serve is the only one), we don't want to log to console directly
-        let fmt_layer = if args.verbosity.json_output {
+        let fmt_layer = if json_output {
             fmt_layer.json().flatten_event(true).boxed()
         } else {
             fmt_layer.boxed()
@@ -218,15 +212,13 @@ impl TraceController {
                     return true;
                 }
 
-                let verbosity = VERBOSITY.get().unwrap();
-
                 // If the verbosity is trace, let through trace logs (most verbose)
-                if verbosity.trace {
+                if trace {
                     return re.level() <= &Level::TRACE;
                 }
 
                 // if the verbosity is verbose, let through debug logs
-                if verbosity.verbose {
+                if verbose {
                     return re.level() <= &Level::DEBUG;
                 }
 
@@ -242,9 +234,7 @@ impl TraceController {
         let console_layer = tracing_subscriber::layer::Identity::new();
 
         // Construct our custom layer that handles the TUI and file logging
-        let log_to_file = args
-            .verbosity
-            .log_to_file
+        let log_to_file = log_to_file
             .as_deref()
             .map(|file_path| {
                 std::fs::OpenOptions::new()
@@ -282,11 +272,7 @@ impl TraceController {
         };
 
         // Spawn the telemetry uploader in the background
-        tokio::spawn(
-            tracer
-                .clone()
-                .upload_telemetry_files(Self::to_invoked_event(&args.action)),
-        );
+        tokio::spawn(tracer.clone().upload_telemetry_files(invoked_event));
 
         // Construct the tracing subscriber
         tracing_subscriber::registry()
@@ -338,7 +324,7 @@ impl TraceController {
         }));
 
         // Run the app, catching panics and errors, early flushing if `ctrl_c` is pressed.
-        let app_res = AssertUnwindSafe(run_with_ctrl_c(run_app(args.action, tracer.clone())))
+        let app_res = AssertUnwindSafe(run_with_ctrl_c(run_app(tracer.clone())))
             .catch_unwind()
             .await;
 
@@ -352,14 +338,14 @@ impl TraceController {
     }
 
     /// Wait for the internal logger to send a message
-    pub(crate) async fn wait(&self) -> ServeUpdate {
+    pub(crate) async fn wait(&self) -> TraceMsg {
         use futures_util::StreamExt;
 
         let Some(log) = self.tui_rx.lock().await.next().await else {
             return std::future::pending().await;
         };
 
-        ServeUpdate::TracingLog { log }
+        log
     }
 
     /// Take a log message that is already queued, without waiting. Lets the serve loop drain a burst
@@ -688,16 +674,15 @@ impl TraceController {
             // Anyhow gives us a nice stack trace, so we can just print it.
             // Eventually we might want to format this better since a full stack trace is kinda ugly.
             Ok(Err(err)) => {
-                use crate::styles::{ERROR_STYLE, GLOW_STYLE};
+                const RED: &str = "\x1b[31m";
+                const YELLOW: &str = "\x1b[33m";
+                const RESET: &str = "\x1b[0m";
                 let arg = std::env::args().nth(1).unwrap_or_else(|| "dx".to_string());
                 let err_display = format!("{err:?}")
                     .lines()
                     .take_while(|line| !line.ends_with("___rust_try"))
                     .join("\n");
-                let message = format!(
-                    "{ERROR_STYLE}ERROR{ERROR_STYLE:#} {GLOW_STYLE}dx {}{GLOW_STYLE:#}: {}",
-                    arg, err_display
-                );
+                let message = format!("{RED}ERROR{RESET} {YELLOW}dx {arg}{RESET}: {err_display}");
                 eprintln!("\n{message}");
                 StructuredOutput::Error { message }
             }
@@ -782,180 +767,6 @@ impl TraceController {
         }
 
         "https://dx-cli-stats.dioxus.dev/".to_string()
-    }
-
-    /// Collect the raw arguments passed to the CLI and convert them into a telemetry event.
-    ///
-    /// This gives some usage information about which commands are being used and how. Especially useful
-    /// if a particular session is failing in some way.
-    pub(crate) fn to_invoked_event(arg: &crate::Commands) -> TelemetryEventData {
-        let (message, anonymized) = Self::command_anonymized(arg);
-        let raw_arguments = std::env::args()
-            .map(|s| dioxus_cli_telemetry::strip_paths(&s))
-            .collect::<Vec<_>>();
-        TelemetryEventData::new("cli_invoked", message)
-            .with_value("raw_arguments", raw_arguments)
-            .with_value("arguments", anonymized)
-    }
-
-    /// Returns arguments that we're curious about
-    ///
-    /// The first return is the message, basically the command name in sequence
-    /// The second return is a JSON object with the anonymized arguments as a structured value.
-    pub(crate) fn command_anonymized(arg: &crate::Commands) -> (String, serde_json::Value) {
-        use crate::cli::config::{Config, Setting};
-        use crate::{BuildTools, print::Print};
-        use cargo_generate::Vcs;
-
-        match arg {
-            Commands::New(new) => (
-                "new".to_string(),
-                json!({
-                    "subtemplate": new.subtemplate,
-                    "option": new.option,
-                    "yes": new.yes,
-                    "vcs": new.vcs.map(|v| match v {
-                        Vcs::Git => "git",
-                        Vcs::None => "none",
-                    }),
-                }),
-            ),
-            Commands::Serve(serve) => ("serve".to_string(), serve.anonymized()),
-            Commands::Bundle(bundle) => (
-                "bundle".to_string(),
-                json!({
-                    "package_types": bundle.package_types,
-                    "out_dir": bundle.out_dir.is_some(),
-                }),
-            ),
-            Commands::Build(build) => ("build".to_string(), build.anonymized()),
-            Commands::Run(run) => ("run".to_string(), run.args.anonymized()),
-            Commands::Init(cmd) => (
-                "new".to_string(),
-                json!({
-                    "subtemplate": cmd.subtemplate,
-                    "option": cmd.option,
-                    "yes": cmd.yes,
-                    "vcs": cmd.vcs.map(|v| match v {
-                        Vcs::Git => "git",
-                        Vcs::None => "none",
-                    }),
-                }),
-            ),
-            Commands::Doctor(_cmd) => ("doctor".to_string(), json!({})),
-            Commands::ShellCompletions(cmd) => (
-                "completions".to_string(),
-                json!({
-                    "shell": cmd.shell.to_string(),
-                }),
-            ),
-            Commands::Translate(cmd) => (
-                "translate".to_string(),
-                json!({
-                    "file": cmd.file.is_some(),
-                    "raw": cmd.raw.is_some(),
-                    "output": cmd.output.is_some(),
-                    "component": cmd.component,
-                }),
-            ),
-            Commands::Autoformat(cmd) => (
-                "fmt".to_string(),
-                json!({
-                    "all_code": cmd.all_code,
-                    "check": cmd.check,
-                    "raw": cmd.raw.is_some(),
-                    "file": cmd.file.is_some(),
-                    "split_line_attributes": cmd.split_line_attributes,
-                    "package": cmd.package.is_some(),
-                }),
-            ),
-            Commands::Check(cmd) => (
-                "check".to_string(),
-                json!({
-                    "file": cmd.file.is_some(),
-                    "build_args": cmd.build_args.anonymized(),
-                }),
-            ),
-            Commands::Config(config) => match config {
-                Config::Init { force, .. } => (
-                    "config init".to_string(),
-                    json!({
-                        "force": force,
-                    }),
-                ),
-                Config::FormatPrint {} => ("config format-print".to_string(), json!({})),
-                Config::CustomHtml {} => ("config custom-html".to_string(), json!({})),
-                Config::Schema { out } => ("config schema".to_string(), json!({ "out": out })),
-                Config::Set(setting) => (
-                    format!("config set {}", setting),
-                    match setting {
-                        Setting::AlwaysOpenBrowser { value } => json!({ "value": value }),
-                        Setting::AlwaysOnTop { value } => json!({ "value": value }),
-                        Setting::WSLFilePollInterval { value } => json!({ "value": value }),
-                        Setting::DisableTelemetry { value } => json!({ "value": value }),
-                        Setting::PreferredEditor { value } => {
-                            json!({ "value": format!("{:?}", value) })
-                        }
-                    },
-                ),
-            },
-            Commands::SelfUpdate(cmd) => (
-                "update".to_string(),
-                json!({
-                    "nightly": cmd.nightly,
-                    "version": cmd.version,
-                    "install": cmd.install,
-                    "list": cmd.list,
-                    "force": cmd.force,
-                }),
-            ),
-            Commands::Tools(tool) => match tool {
-                BuildTools::BuildAssets(_build_assets) => ("tools assets".to_string(), json!({})),
-                BuildTools::HotpatchTip(_hotpatch_tip) => ("tools hotpatch".to_string(), json!({})),
-            },
-            Commands::Print(print) => match print {
-                Print::ClientArgs(_args) => ("print client-args".to_string(), json!({})),
-                Print::ServerArgs(_args) => ("print server-args".to_string(), json!({})),
-            },
-            Commands::Components(cmd) => match cmd {
-                ComponentCommand::Add {
-                    component,
-                    registry,
-                    force,
-                } => (
-                    "components add".to_string(),
-                    json!({
-                        "component": component,
-                        "registry": registry,
-                        "force": force,
-                    }),
-                ),
-                ComponentCommand::Remove {
-                    component,
-                    registry,
-                } => (
-                    "components remove".to_string(),
-                    json!({
-                        "component": component,
-                        "registry": registry,
-                    }),
-                ),
-                ComponentCommand::Update { registry } => (
-                    "components update".to_string(),
-                    json!({
-                        "registry": registry,
-                    }),
-                ),
-                ComponentCommand::List { registry } => (
-                    "components list".to_string(),
-                    json!({
-                        "registry": registry,
-                    }),
-                ),
-                ComponentCommand::Clean => ("components clean".to_string(), json!({})),
-                ComponentCommand::Schema => ("components schema".to_string(), json!({})),
-            },
-        }
     }
 
     fn record_backtrace(

@@ -65,7 +65,7 @@ impl Workspace {
         }
 
         let krates_future = tokio::task::spawn_blocking(|| {
-            let manifest_options = crate::logging::VERBOSITY.get().unwrap();
+            let manifest_options = crate::VERBOSITY.get().unwrap();
             let lock_options = LockOptions {
                 frozen: manifest_options.frozen,
                 locked: manifest_options.locked,

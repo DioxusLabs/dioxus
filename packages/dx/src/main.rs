@@ -26,6 +26,7 @@ mod wasm_bindgen;
 mod wasm_opt;
 mod workspace;
 
+use clap::Parser;
 use std::process::ExitCode;
 
 pub(crate) use build::*;
@@ -61,10 +62,24 @@ async fn main() -> ExitCode {
 
     http_client::install_crypto_provider();
 
+    let Cli { action, verbosity } = Cli::parse();
+    VERBOSITY
+        .set(verbosity.clone())
+        .expect("verbosity should only be set once");
+    let trace_options = TraceOptions {
+        verbose: verbosity.verbose,
+        trace: verbosity.trace,
+        json_output: verbosity.json_output,
+        log_to_file: verbosity.log_to_file,
+        is_serve_cmd: matches!(action, Commands::Serve(_)),
+    };
+
     // Run under the tracing collector so we can capture errors/panics.
-    let result = TraceController::main(|args, tracer| {
-        Box::pin(async move {
-            match args {
+    let result = TraceController::main(
+        trace_options,
+        action.to_invoked_event(),
+        |tracer| async move {
+            match action {
                 Commands::Serve(opts) => opts.serve(&tracer).await,
                 Commands::Translate(opts) => opts.translate(),
                 Commands::New(opts) => opts.create().await,
@@ -83,8 +98,8 @@ async fn main() -> ExitCode {
                 Commands::Components(opts) => opts.run().await,
                 Commands::ShellCompletions(opts) => opts.generate_and_print(),
             }
-        })
-    });
+        },
+    );
 
     // Print the structured output in JSON format for third-party tools to consume.
     // Make sure we do this as the last step so you can always `tail -1` it
